@@ -122,9 +122,15 @@ def clipboard():
     tell('copy "something else"'); start = len(log); tap("Send to PC"); called("clipboard from the PC árvíz", start)
     shot("clipboard")
     print("ok  copies in both directions, through Android's clipboard")
-    tell('copy "tile text"'); tap("Copy from PC"); time.sleep(1); tell('copy "x"'); start = len(log)
     shell("input", "keyevent", "3"); connected(False)
     print("ok  disconnects in the background by default")
+
+
+def tile():
+    """Needs an image with a system bar; the slim "atd" images have none."""
+    top(); tap("CLIPBOARD")
+    tell('copy "tile text"'); tap("Copy from PC"); time.sleep(1); tell('copy "x"'); start = len(log)
+    shell("input", "keyevent", "3"); connected(False)
     tile = f"{PKG}/.SendClipboardTile"
     shell("cmd", "statusbar", "add-tile", tile); shell("cmd", "statusbar", "expand-settings"); time.sleep(2)
     shell("cmd", "statusbar", "click-tile", tile); called("clipboard tile text", start)
@@ -157,36 +163,42 @@ def files():
         until(f"{expected} to be saved", lambda: hashlib.sha256(data).hexdigest() in shell("sha256sum", f"/sdcard/Download/{expected}", check=False), 40)
     shot("files")
     print("ok  saves files from the PC to Downloads and keeps an existing one")
-    adb("push", local, "/sdcard/Download/up.bin")
-    shell("content", "call", "--uri", "content://media", "--method", "scan_file", "--arg", "/sdcard/Download/up.bin")
-    row = until("the media entry", lambda: re.search(r"_id=(\d+)", shell("content", "query", "--uri", "content://media/external/downloads", "--projection", "_id", "--where", "_display_name='up.bin'")))
-    shell("am", "start", "-W", "-a", "android.intent.action.SEND", "-t", "application/octet-stream", "--grant-read-uri-permission",
-          "--eu", "android.intent.extra.STREAM", f"content://media/external/downloads/{row.group(1)}", "-n", f"{PKG}/.MainActivity")
-    target = os.path.join(work, "files", "up.bin")
+    def share(name):
+        row = until("the media entry", lambda: re.search(r"_id=(\d+)", shell("content", "query", "--uri", "content://media/external/downloads", "--projection", "_id", "--where", f"_display_name='{name}'")))
+        intent("-a", "android.intent.action.SEND", "-t", "application/octet-stream", "--eu", "android.intent.extra.STREAM", f"content://media/external/downloads/{row.group(1)}")
+    # Android lets the app read the files it saved itself.
+    share("big (1).bin")
+    target = os.path.join(work, "files", "big (1).bin")
     until("the shared file on the PC", lambda: os.path.exists(target) and os.path.getsize(target) == len(data), 40)
     assert open(target, "rb").read() == data
     print("ok  sends a shared file to the PC, unchanged")
+    # This one belongs to somebody else, and no permission came with it.
+    adb("push", local, "/sdcard/Download/up.bin")
+    shell("content", "call", "--uri", "content://media", "--method", "scan_file", "--arg", "/sdcard/Download/up.bin")
+    share("up.bin")
+    until("an explanation", lambda: any("could not be opened" in n[0] for n in nodes()))
+    print("ok  says so when a shared file cannot be read")
 
 
 def background():
     shell("pm", "grant", PKG, "android.permission.POST_NOTIFICATIONS")
     top(); tap("CLIPBOARD")
     def switch(label):
-        # The switch is at the right end of the row that holds the label.
         def look():
             n = next((n for n in nodes() if label in n[0]), None)
             if n and 300 < n[2] < 2150: return n
             shell("input", "swipe", "40", "1700", "40", "1300", "200")
         n = until(label, look, 30)
-        shell("input", "tap", "925", str(n[2])); time.sleep(0.8)
+        shell("input", "tap", str(n[1]), str(n[2])); time.sleep(0.8)
     switch("Receive automatically"); switch("Stay connected in the background"); shot("background")
     until("the service", lambda: "ConnectionService" in shell("dumpsys", "activity", "services", PKG))
     shell("input", "keyevent", "3"); time.sleep(3)
     connected(); tell('copy "while away"'); time.sleep(2)
     # Back from the launcher: the text must be on the phone already, even though the PC has moved on.
-    shell("cmd", "statusbar", "expand-notifications"); time.sleep(1.5); shot("notification"); shell("cmd", "statusbar", "collapse")
     start = len(log); shell("am", "start", "-W", "-n", f"{PKG}/.MainActivity"); time.sleep(1); tap("Send to PC")
-    called("clipboard while away", 0) if any("while away" in l for l in log[start:]) else until("the text back", lambda: any("Sent" in n[0] for n in nodes()))
+    until("the text back", lambda: any("Sent" in n[0] for n in nodes()))
+    # Had the phone held any other text, the PC would have been asked to take it.
+    assert not any(l.startswith('call "clipboard') for l in log[start:]), log[start:]
     print("ok  stays connected in the background and receives the clipboard there")
     shell("input", "keyevent", "3"); time.sleep(1)
     shell("am", "stop-service", f"{PKG}/.ConnectionService", check=False)

@@ -127,7 +127,12 @@ object NativeBridge {
         onWorker(result) { mapOf("action" to taken["action"], "text" to taken["text"], "files" to describe(taken["uris"] as List<Uri>)) }
     }
 
+    /** Leaves out what cannot be read, e.g. because the other app did not allow it. */
     private fun describe(uris: List<Uri>): List<Map<String, Any>> = uris.mapNotNull { uri ->
+        try { describe(uri) } catch (e: Exception) { null }
+    }
+
+    private fun describe(uri: Uri): Map<String, Any>? {
         var name = uri.lastPathSegment ?: "file"
         var size = -1L
         app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use {
@@ -137,7 +142,7 @@ object NativeBridge {
             }
         }
         if (size < 0) size = app.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1
-        if (size < 0) null else mapOf("uri" to uri.toString(), "name" to name, "size" to size)
+        return if (size < 0) null else mapOf("uri" to uri.toString(), "name" to name, "size" to size)
     }
 
     // Files

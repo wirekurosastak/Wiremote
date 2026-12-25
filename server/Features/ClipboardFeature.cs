@@ -71,7 +71,8 @@ public sealed class ClipboardFeature : Feature
             byte[] hash = Hash(content.Text!);
             if (Same(_currentHash, hash)) return;
             _currentHash = hash;
-            foreach (var c in watchers) Deliver(c, content.Text!, hash);
+            // The second check is for a device that set this text itself.
+            foreach (var c in watchers.Where(c => !Same(_delivered.GetValueOrDefault(c.DeviceId), hash))) Deliver(c, content.Text!, hash);
         }
         finally { _gate.Release(); }
     }
@@ -117,7 +118,11 @@ public sealed class ClipboardFeature : Feature
             {
                 // Set before writing: the change event can arrive before the write returns.
                 _currentHash = hash;
-                try { await _clipboard.WriteTextAsync(text, _stopping); }
+                try
+                {
+                    await _clipboard.WriteTextAsync(text, _stopping);
+                    await WaitUntilVisibleAsync(hash);
+                }
                 catch
                 {
                     _currentHash = null;
@@ -128,6 +133,20 @@ public sealed class ClipboardFeature : Feature
         }
         finally { _gate.Release(); }
         c.Send(new { type = "done", id = m.Id });
+    }
+
+    /// <summary>
+    /// A write can take a moment to become visible. Until then, a waiting change event would read the old text and
+    /// send it to the very device that just replaced it.
+    /// </summary>
+    private async Task WaitUntilVisibleAsync(byte[] hash)
+    {
+        for (int i = 0; i < 25; i++)
+        {
+            var content = await _clipboard.ReadTextAsync(_config.ClipboardMaxBytes, _stopping);
+            if (content.Kind == ClipboardKind.Text && Same(hash, Hash(content.Text!))) return;
+            await Task.Delay(20, _stopping);
+        }
     }
 
     private async Task GetAsync(Connection c, Message m)

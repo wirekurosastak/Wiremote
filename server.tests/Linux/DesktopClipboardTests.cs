@@ -66,6 +66,31 @@ public sealed class DesktopClipboardTests
         Assert.Equal(ClipboardKind.Empty, (await ReadAsync(c)).Kind);
     }
 
+    /// <summary>Device to PC and back, through the server and the real clipboard.</summary>
+    [Fact]
+    public async Task A_round_trip_through_the_server()
+    {
+        // tools/test-real-clipboard.sh sets this, after saving what is on the clipboard.
+        bool real = Environment.GetEnvironmentVariable("WIREMOTE_REAL_CLIPBOARD") == "saved";
+        Assert.SkipUnless(DesktopInputTests.Inside || real, DesktopInputTests.OnlyInside);
+        await using var s = await TestServer.StartAsync(services: p => p.Services(clipboard: new LinuxClipboard()));
+        await using var c = await s.PairAndConnectAsync();
+        c.Send(new { type = "clipboard_watch", on = true });
+        await c.SettleAsync();
+        c.Send(new { type = "clipboard_set", id = 1, text = Text });
+        await c.WaitForAsync("done");
+        Assert.Equal(Text, Tool.Run("wl-paste", "--no-newline"));
+        WlCopy("from the desktop é");
+        Assert.Equal("from the desktop é", (await c.WaitForAsync("clipboard")).GetProperty("text").GetString());
+        c.Send(new { type = "clipboard_set", id = 2, text = "last" });
+        await c.WaitForAsync("done");
+        await Task.Delay(600);
+        // No echo of anything the device sent itself.
+        Assert.Single(c.Received, m => m.GetProperty("type").GetString() == "clipboard");
+        c.Send(new { type = "clipboard_get", id = 3 });
+        Assert.Equal("last", (await c.WaitForAsync("clipboard")).GetProperty("text").GetString());
+    }
+
     [Fact]
     public async Task X11_reads_and_writes_small_and_large_text()
     {

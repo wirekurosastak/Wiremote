@@ -198,9 +198,13 @@ public sealed class TestClient : IAsyncDisposable
     /// <summary>Waits until everything sent so far has been handled by the general lane.</summary>
     public async Task SettleAsync()
     {
-        Send(new { type = "get_displays" });
-        await WaitForAsync("displays");
+        // An invalid request: it changes nothing, and its answer carries our id.
+        int id = Interlocked.Increment(ref _settleId);
+        Send(new { type = "set_brightness", id, value = "" });
+        await TestServer.Until(() => Received.Any(m => m.TryGetProperty("id", out var i) && i.ValueKind == JsonValueKind.Number && i.GetInt32() == id));
     }
+
+    private int _settleId = 1_000_000;
 
     public Task WaitForCloseAsync() => TestServer.Until(() => IsClosed, () => "The socket was not closed");
 

@@ -953,7 +953,10 @@ class MiscRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    return Container(
+    final control = child;
+    // The whole row works as the switch, for fingers and for screen readers.
+    final toggle = control is WmToggle ? control : null;
+    final row = Container(
       padding: padding,
       decoration: BoxDecoration(
         color: background ?? p.surface2,
@@ -988,6 +991,14 @@ class MiscRow extends StatelessWidget {
           const SizedBox(width: 12),
           child,
         ],
+      ),
+    );
+    if (toggle == null) return row;
+    return MergeSemantics(
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => toggle.onChanged(!toggle.value),
+        child: row,
       ),
     );
   }

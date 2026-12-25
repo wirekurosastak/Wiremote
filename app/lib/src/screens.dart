@@ -63,9 +63,19 @@ class _HomeScreenState extends State<HomeScreen> {
   /// Something was shared to the app, or the Quick Settings tile was tapped.
   Future<void> _takeIncoming() async {
     final scope = AppScope.read(context);
-    final incoming = await scope.native.takeIncoming();
-    if (incoming == null || !mounted) return;
     final messenger = ScaffoldMessenger.of(context);
+    final Incoming? incoming;
+    try {
+      incoming = await scope.native.takeIncoming();
+    } catch (_) {
+      showNotice(messenger, 'What was shared could not be opened.');
+      return;
+    }
+    if (incoming == null || !mounted) return;
+    if (incoming.action == 'files' && incoming.files.isEmpty) {
+      showNotice(messenger, 'The shared files could not be opened.');
+      return;
+    }
     if (!await _waitOnline(scope.client)) {
       showNotice(messenger, 'The PC is not connected, so nothing was sent.');
       return;

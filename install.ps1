@@ -87,6 +87,8 @@ Write-Host "==> Installed Wiremote $(& $exe version) to $dir"
 # Starts at login as the normal user. conhost --headless runs a console program without a window.
 $conhost = Join-Path $env:SystemRoot 'System32\conhost.exe'
 $arguments = "--headless `"$exe`" serve --log-file `"$log`""
+# A fresh account does not have this key yet.
+if (-not (Test-Path $run)) { New-Item $run | Out-Null }
 Set-ItemProperty $run Wiremote "`"$conhost`" $arguments"
 Start-Process $conhost $arguments
 

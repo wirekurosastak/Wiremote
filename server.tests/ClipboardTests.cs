@@ -78,6 +78,21 @@ public sealed class ClipboardTests
     }
 
     [Fact]
+    public async Task Old_text_is_not_sent_back_while_new_text_is_being_written()
+    {
+        await using var s = await TestServer.StartAsync(t => t.Pc.ClipboardWriteDelay = TimeSpan.FromMilliseconds(200));
+        await using var c = await WatchAsync(s, await s.PairAsync());
+        // The change event of the first text is still waiting when the device sets the second one.
+        s.Pc.Copy("old");
+        await Task.Delay(100);
+        c.Send(new { type = "clipboard_set", id = 1, text = "new" });
+        await c.WaitForAsync("done");
+        await Task.Delay(700);
+        Assert.Equal("new", s.Pc.Content.Text);
+        Assert.Empty(Pushed(c));
+    }
+
+    [Fact]
     public async Task Other_line_endings_are_not_a_change()
     {
         await using var s = await TestServer.StartAsync();

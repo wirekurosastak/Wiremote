@@ -96,10 +96,13 @@ public sealed class FakePlatform : IAudio, IBrightness, IMedia, IDisplays, IPowe
     string? IClipboard.WatchProblem => ClipboardWatchProblem ?? ClipboardProblem;
     Task<ClipboardContent> IClipboard.ReadTextAsync(int maxBytes, CancellationToken ct) => Task.FromResult(
         Content.Kind == ClipboardKind.Text && System.Text.Encoding.UTF8.GetByteCount(Content.Text!) > maxBytes ? new ClipboardContent(ClipboardKind.TooLarge) : Content);
+    /// <summary>How long a write needs until others can see it, as on Wayland.</summary>
+    public TimeSpan ClipboardWriteDelay;
     Task IClipboard.WriteTextAsync(string text, CancellationToken ct)
     {
         Record($"clipboard {text}");
-        Copy(text);
+        if (ClipboardWriteDelay == TimeSpan.Zero) Copy(text);
+        else _ = Task.Delay(ClipboardWriteDelay, CancellationToken.None).ContinueWith(_ => Copy(text), TaskScheduler.Default);
         return Task.CompletedTask;
     }
     /// <summary>Like a program on the PC copying something.</summary>

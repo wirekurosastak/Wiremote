@@ -368,14 +368,51 @@ with a flaky connection. I fix what it finds and give you the hand-test list.
 ## 10. Progress
 
 - [x] Plan approved
-- [ ] Phase 1: secure foundation
-- [ ] Phase 2: one Flutter UI
-- [ ] Phase 3: clipboard
-- [ ] Phase 4: commands
-- [ ] Phase 5: files
-- [ ] Phase 6: everyday polish
-- [ ] Phase 7: release
+- [x] Phase 1: secure foundation
+- [x] Phase 2: one Flutter UI
+- [x] Phase 3: clipboard
+- [x] Phase 4: commands
+- [x] Phase 5: files
+- [x] Phase 6: everyday polish
+- [x] Phase 7: release
 - [ ] Final review
 
 ## 11. Decisions made while building
 
+The simplest secure option was chosen each time. Where this section differs from the plan above, this section counts.
+
+**Server**
+- Both frameworks (`net10.0` and the Windows one) are built on every machine, so Linux work cannot break Windows
+  unnoticed again.
+- HTTP/1.1 only. WebSockets, uploads and downloads need nothing newer.
+- Delayed power actions use one timer in the server on both systems. Windows' own shutdown timer is no longer used, so
+  a restart of the server forgets a pending timer.
+- `key_press` got an optional `mods` list; there is no separate `key_combo` message. Declining an offer is
+  `file_cancel`. `GET /api/files/{id}/hash` was added for the checksum of a download.
+- The mDNS responder is about 200 lines of our own instead of a package. It works next to Avahi.
+- systemd replaces `$NAME` in arguments of `systemd-run`; it is told not to. A test found this.
+- .NET's "do not overwrite" move is not atomic on Linux. The name is reserved first. A test found this too.
+- Commands that leave children behind when they end have those children stopped as well. Use `detached` to keep them.
+
+**Input on KDE**
+- KDE's own input protocol is tried first, then XTest. Both reached native Wayland and X11 windows in KDE 6.8.
+- KDE 6.8 applies modifiers one key late, and loses characters that are not on the layout, when asked for a character
+  directly. So the layout is read from the compositor and real keys are pressed, with a 20 ms pause around modifiers.
+- Characters that no key can type are skipped and reported. On a plain X11 session a spare key stands in for them.
+- `/dev/uinput` and the desktop portal are not used.
+
+**App**
+- Android 10 is the oldest supported version. Saving to Downloads would otherwise need a storage permission.
+- Kotlin code replaces plugins for files, sharing, the tile, the service and discovery. `mobile_scanner` is the only
+  new plugin.
+- The app can be asked by other apps to send text or files, as any share target can. Opening a link always asks first.
+- iOS has no file transfer and no background connection.
+- A browser with two tabs: the newer tab wins, and the older one says so instead of fighting back.
+- Automatic clipboard sync does not exist in browsers; the buttons do.
+
+**Tests**
+- `tools/test-session.sh` starts a hidden KDE session in a sandbox with its own `/tmp`, runtime folder, D-Bus and no
+  network. All input and clipboard tests run there. One clipboard round trip also ran in the real session, with the
+  clipboard saved and restored.
+- `tools/test-web.py` uses Firefox in a sandbox without network. `tools/test-android.py` uses an emulator.
+- CI runs the server tests on Linux and Windows, the app tests, all builds, and both installers.

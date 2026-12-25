@@ -375,7 +375,7 @@ with a flaky connection. I fix what it finds and give you the hand-test list.
 - [x] Phase 5: files
 - [x] Phase 6: everyday polish
 - [x] Phase 7: release
-- [ ] Final review
+- [x] Final review: 7 findings as an attacker, 17 as a user with a flaky connection; all fixed, see section 12
 
 ## 11. Decisions made while building
 
@@ -419,3 +419,28 @@ The simplest secure option was chosen each time. Where this section differs from
   clipboard saved and restored.
 - `tools/test-web.py` uses Firefox in a sandbox without network. `tools/test-android.py` uses an emulator.
 - CI runs the server tests on Linux and Windows, the app tests, all builds, and both installers.
+
+## 12. Final review
+
+Two reviewers without earlier context read the full diff. What changed because of them:
+
+**As an attacker on the same Wi-Fi.** No way past pairing or tokens was found.
+- A revoked device that stopped reading its connection could keep controlling the PC. It is now cut off after two
+  seconds at the latest, and nothing it sends is carried out from the moment it is revoked.
+- One machine could occupy all pending logins, and one paired device could bury another in file offers. Both are
+  limited per machine or device.
+- Other apps on the phone could send text and files to the PC without a tap. The app now asks.
+- A false mDNS answer could replace the saved address. A new address is saved only after the PC proved itself there.
+- systemd wrote the text of commands into the journal, and the log file on Windows had no upper limit.
+
+**As a user with a flaky connection**
+- What was pressed during a Wi-Fi gap happened when the network came back. Messages now carry their age, and the PC
+  refuses what is more than five seconds late, except what only stops something.
+- What was still waiting in the PC's queue was carried out after a disconnect. It is dropped now.
+- Some delayed power actions never fired, and one that was due during a suspend would have fired after waking up. The
+  first cannot happen any more; the second is dropped after one minute.
+- A connection cut during the handshake looked like a wrong certificate and stopped the app from reconnecting.
+- Picking files failed because the file picker interrupts the connection. The app now waits for it.
+- Stalled logins and transfers had no time limit, one gap failed a whole batch of files, and the app could show an old
+  volume after a reconnect.
+- Not changed: file offers live in memory only, so a restart of the server loses them. The README says so.

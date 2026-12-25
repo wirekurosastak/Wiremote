@@ -2,6 +2,8 @@
 """Uses the installed app on an emulator against the test host: pairing, clipboard, sharing, files, background.
 
 Usage: tools/test-android.py emulator-5580 dist/Wiremote-android.apk [part ...]
+Parts: clipboard sharing files background, and on images with a system bar and a file picker also: picker tile.
+Run background and tile last or alone; they leave "Stay connected" turned on.
 Refuses to touch anything but an emulator. Screenshots end up in TestResults/android/.
 """
 import hashlib, json, os, re, shlex, shutil, subprocess, sys, tempfile, threading, time

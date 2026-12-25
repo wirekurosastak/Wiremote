@@ -34,10 +34,18 @@ class _PowerSectionState extends State<PowerSection> {
     return read(_hours) * 3600 + read(_minutes) * 60 + read(_seconds);
   }
 
-  void _power(String action) => AppScope.read(context).client.command('power', {
-    'action': action,
-    'seconds': action == 'cancel' ? 0 : _delaySeconds,
-  });
+  /// Waits for the answer: whoever cancels a shutdown must know if it worked.
+  Future<void> _power(String action) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await AppScope.read(context).client.request('power', {
+        'action': action,
+        'seconds': action == 'cancel' ? 0 : _delaySeconds,
+      });
+    } catch (e) {
+      showNotice(messenger, '$e');
+    }
+  }
 
   /// Ticks the header countdown once a second while a timer runs.
   void _syncCountdown(PowerTimer? timer) {

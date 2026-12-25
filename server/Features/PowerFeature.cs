@@ -13,6 +13,7 @@ public sealed class PowerFeature(IPower power, Hub hub, TimeProvider time) : Fea
     private string? _action;
     private DateTimeOffset _due;
     private ITimer? _timer;
+    private int _schedule;
 
     public override void Register(Router router) => router.On("power", (c, m) =>
     {
@@ -20,6 +21,7 @@ public sealed class PowerFeature(IPower power, Hub hub, TimeProvider time) : Fea
         int seconds = action == "cancel" || !m.Has("seconds") ? 0 : m.Int("seconds", 0, MaxDelaySeconds);
         Log.Info("POWER", $"\"{c.DeviceName}\": {action}{(seconds > 0 ? $" in {seconds} s" : "")}");
         Handle(action, seconds);
+        c.Send(new { type = "done", id = m.Id });
     });
 
     private void Handle(string action, int seconds)
@@ -29,11 +31,12 @@ public sealed class PowerFeature(IPower power, Hub hub, TimeProvider time) : Fea
             _timer?.Dispose();
             _timer = null;
             _action = null;
+            int schedule = ++_schedule;
             if (action != "cancel" && seconds > 0)
             {
                 _action = action;
                 _due = time.GetUtcNow().AddSeconds(seconds);
-                _timer = time.CreateTimer(_ => Fire(action), null, TimeSpan.FromSeconds(seconds), Timeout.InfiniteTimeSpan);
+                _timer = time.CreateTimer(_ => Fire(action, schedule), null, TimeSpan.FromSeconds(seconds), Timeout.InfiniteTimeSpan);
             }
             hub.Broadcast(State());
         }
@@ -41,14 +44,21 @@ public sealed class PowerFeature(IPower power, Hub hub, TimeProvider time) : Fea
         else if (seconds == 0) power.Execute(action);
     }
 
-    private void Fire(string action)
+    private void Fire(string action, int schedule)
     {
         lock (_gate)
         {
-            // Cancelled or replaced while the timer was firing.
-            if (_action != action || time.GetUtcNow() < _due) return;
+            // Cancelled or replaced while the timer was firing. The time is no proof: timers and the clock drift apart.
+            if (schedule != _schedule || _action == null) return;
+            bool overslept = time.GetUtcNow() - _due > TimeSpan.FromMinutes(1);
             _action = null;
             hub.Broadcast(State());
+            if (overslept)
+            {
+                // The PC was suspended in between. Nobody expects "in one hour" to happen the next morning.
+                Log.Warn("POWER", $"{action} is not carried out, because the PC was asleep when it was due");
+                return;
+            }
         }
         try { power.Execute(action); }
         catch (Exception ex) { Log.Error("POWER", $"{action} failed: {ex.Message}"); }

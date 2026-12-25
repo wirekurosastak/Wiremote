@@ -345,6 +345,8 @@ public sealed class FileFeature : Feature
                 t.Expires = _time.GetUtcNow().AddMinutes(5);
                 if (removeAfter) Drop(t, null);
             }
+            // The device may have reconnected long ago and missed that it can try again.
+            else if (t.DownloadBy != null) _hub.SendTo(t.DownloadBy, Offer(t));
         }
     }
 

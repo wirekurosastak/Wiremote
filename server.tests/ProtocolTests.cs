@@ -242,6 +242,106 @@ public sealed class ProtocolTests
         await s.WaitForCallAsync("power restart");
     }
 
+    /// <summary>What the network delivers after a gap must not be carried out any more, except to stop something.</summary>
+    [Fact]
+    public async Task Late_messages_are_refused()
+    {
+        await using var s = await TestServer.StartAsync();
+        await using var c = await s.PairAndConnectAsync();
+        c.Send(new { type = "power", id = 1, action = "shutdown", t = -6000 });
+        Assert.Equal(1, (await c.WaitForErrorAsync("late")).GetProperty("id").GetInt32());
+        c.Send(new { type = "type_text", text = "secret", t = -6000 });
+        await c.WaitForErrorAsync("late");
+        Assert.Empty(s.Pc.Calls);
+        c.Send(new { type = "power", action = "cancel", t = -6000 });
+        await s.WaitForCallAsync("power cancel");
+        c.Send(new { type = "set_volume", value = 5, t = 0 });
+        await s.WaitForCallAsync("volume 5");
+    }
+
+    [Fact]
+    public async Task After_a_disconnect_nothing_that_waits_is_carried_out()
+    {
+        await using var s = await TestServer.StartAsync();
+        await using var c = await s.PairAndConnectAsync();
+        c.Send(new { type = "mouse_down", button = "left" });
+        for (int i = 0; i < 20; i++) c.Send(new { type = "media_next" });
+        c.Send(new { type = "power", action = "sleep" });
+        await s.WaitForCallAsync("media Next");
+        long start = Environment.TickCount64;
+        c.Abort();
+        await s.WaitForCallAsync("Left up");
+        Assert.InRange(Environment.TickCount64 - start, 0, 1000);
+        await Task.Delay(1000);
+        Assert.DoesNotContain("power sleep", s.Pc.Calls);
+        Assert.InRange(s.Pc.Calls.Count(x => x == "media Next"), 1, 4);
+    }
+
+    [Fact]
+    public async Task A_value_that_was_broadcast_before_is_sent_again_after_a_reconnect()
+    {
+        await using var s = await TestServer.StartAsync();
+        string token = await s.PairAsync();
+        await using (var c = await s.ConnectAsync(token))
+        {
+            c.Send(new { type = "set_volume", value = 30 });
+            await c.WaitForAsync("volume", m => m.GetProperty("value").GetInt32() == 30);
+        }
+        await TestServer.Until(() => s.Server.Hub.All.Count == 0);
+        s.Pc.ChangeVolumeOnPc(60);
+        await Task.Delay(200);
+        await using var again = await s.ConnectAsync(token);
+        await again.WaitForAsync("volume", m => m.GetProperty("value").GetInt32() == 60);
+        again.Send(new { type = "set_volume", value = 30 });
+        await again.WaitForAsync("volume", m => m.GetProperty("value").GetInt32() == 30);
+    }
+
+    [Fact]
+    public async Task Short_power_timers_always_fire()
+    {
+        await using var s = await TestServer.StartAsync();
+        await using var c = await s.PairAndConnectAsync();
+        // Real clocks: the timer and the time of day do not agree to the millisecond.
+        for (int i = 1; i <= 8; i++)
+        {
+            c.Send(new { type = "power", action = "sleep", seconds = 1 });
+            await TestServer.Until(() => s.Pc.Calls.Count(x => x == "power sleep") == i, () => $"timer {i} never fired", 4);
+        }
+    }
+
+    private sealed class SleepyClock() : FakeTimeProvider(DateTimeOffset.UtcNow)
+    {
+        public TimeSpan Slept;
+        public override DateTimeOffset GetUtcNow() => base.GetUtcNow() + Slept;
+    }
+
+    [Fact]
+    public async Task A_power_timer_that_overslept_does_nothing()
+    {
+        var clock = new SleepyClock();
+        await using var s = await TestServer.StartAsync(t => t.Clock = clock);
+        await using var c = await s.PairAndConnectAsync();
+        c.Send(new { type = "power", action = "shutdown", seconds = 600 });
+        await c.WaitForAsync("timer", m => m.GetProperty("action").GetString() == "shutdown");
+        clock.Slept = TimeSpan.FromHours(9);
+        clock.Advance(TimeSpan.FromSeconds(600));
+        await c.WaitForAsync("timer", m => m.GetProperty("remaining").GetInt32() == -1);
+        await Task.Delay(200);
+        Assert.DoesNotContain("power shutdown", s.Pc.Calls);
+    }
+
+    [Fact]
+    public async Task Devices_learn_when_the_clipboard_becomes_available()
+    {
+        await using var s = await TestServer.StartAsync(t => t.Pc.ClipboardProblem = "Not logged in.");
+        await using var c = await s.PairAndConnectAsync();
+        Assert.Contains("Not logged in.", c.Welcome.GetRawText());
+        s.Pc.ChangeClipboardProblem(null);
+        Assert.DoesNotContain("Not logged in.", (await c.WaitForAsync("welcome")).GetRawText());
+        await s.PairAsync("New tablet");
+        Assert.Contains("New tablet", (await c.WaitForAsync("welcome")).GetRawText());
+    }
+
     [Fact]
     public async Task Input_is_not_held_up_by_slow_commands()
     {

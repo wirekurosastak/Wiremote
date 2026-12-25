@@ -24,6 +24,18 @@ const _replayable = {
   'media_next',
 };
 
+/// No notice when these get lost: they repeat all the time or only clean up.
+const _silent = {
+  'mouse_move',
+  'mouse_scroll',
+  'mouse_up',
+  'set_volume',
+  'set_session_volume',
+  'set_brightness',
+  'clipboard_watch',
+  'file_cancel',
+};
+
 class _Queued {
   _Queued(this.message) : at = DateTime.now();
   final Map<String, Object?> message;
@@ -32,12 +44,16 @@ class _Queued {
 
 /// The connection to the PC in use, plus the state that PC reports.
 class WiremoteClient {
-  WiremoteClient(this.settings, {Transport? transport})
-    : transport = transport ?? createTransport();
+  WiremoteClient(
+    this.settings, {
+    Transport? transport,
+    this.loginTimeout = const Duration(seconds: 10),
+  }) : transport = transport ?? createTransport();
 
   static const appVersion = '1.1.0';
 
   final Settings settings;
+  final Duration loginTimeout;
   final Transport transport;
 
   final status = ValueNotifier(ConnectionStatus.offline);
@@ -80,6 +96,10 @@ class WiremoteClient {
   int _failures = 0;
   int _nextId = 1;
   Timer? _reconnectTimer;
+  Timer? _loginTimer;
+
+  /// Wall-clock time, because other clocks stop while the phone sleeps.
+  DateTime _welcomedAt = DateTime.now();
   Timer? _pingTimer;
   Timer? _pongWatchdog;
   final List<_Queued> _queue = [];
@@ -168,6 +188,8 @@ class WiremoteClient {
     if (_replayable.contains(type)) {
       _queue.add(_Queued(message));
       if (_queue.length > 5) _queue.removeAt(0);
+    } else if (!_silent.contains(type)) {
+      notices.add('Not done: the PC is not connected.');
     }
     if (_active && _socket == null && !_connecting) {
       _reconnectTimer?.cancel();
@@ -200,9 +222,12 @@ class WiremoteClient {
         .whenComplete(() => _pending.remove(id));
   }
 
+  /// `t` is the time since the welcome. Data sent into a Wi-Fi gap arrives when
+  /// the network is back; the PC sees from `t` that it is late and drops it.
   void _send(Map<String, Object?> message) {
     try {
-      _socket!.send(jsonEncode(message));
+      final t = DateTime.now().difference(_welcomedAt).inMilliseconds;
+      _socket!.send(jsonEncode({...message, if (isOnline) 't': t}));
     } catch (_) {
       // The close event follows and starts the reconnect.
     }
@@ -224,6 +249,8 @@ class WiremoteClient {
     _pc = pc;
     final gen = ++_generation;
     status.value = ConnectionStatus.connecting;
+    // Covers everything up to the welcome; no other limit does.
+    _loginTimer = Timer(loginTimeout, () => _onClosed(gen));
     try {
       final socket = await transport.connect(pc);
       if (gen != _generation || !_active) {
@@ -247,6 +274,7 @@ class WiremoteClient {
     } catch (e) {
       if (gen != _generation) return;
       _connecting = false;
+      _loginTimer?.cancel();
       status.value = ConnectionStatus.offline;
       if (e is CertificateMismatch && candidate != null) {
         _wrongAddresses.add('${pc.host}:${pc.port}');
@@ -276,6 +304,7 @@ class WiremoteClient {
   void _teardown() {
     _generation++;
     _connecting = false;
+    _loginTimer?.cancel();
     _pingTimer?.cancel();
     _pongWatchdog?.cancel();
     final s = _socket;
@@ -331,6 +360,7 @@ class WiremoteClient {
     final waiting = id is int ? _pending.remove(id) : null;
     if (waiting != null) {
       if (msg['type'] == 'error') {
+        if (msg['code'] == 'late') _onLate(gen);
         waiting.completeError(
           ServerException('${msg['code']}', _sentence('${msg['message']}')),
         );
@@ -347,6 +377,7 @@ class WiremoteClient {
       case 'denied':
         _onDenied(msg);
       case 'error':
+        if (msg['code'] == 'late') _onLate(gen);
         if (waiting == null) notices.add(_sentence('${msg['message']}'));
       case 'volume':
         volume.value = VolumeState.fromJson(msg);
@@ -387,6 +418,18 @@ class WiremoteClient {
     }
   }
 
+  /// If the connection is fine but the clocks jumped, starting over fixes it.
+  void _onLate(int gen) => scheduleMicrotask(() => _onClosed(gen));
+
+  /// Waits for the connection, e.g. after the app was in the background.
+  Future<bool> waitOnline(Duration limit) async {
+    final end = DateTime.now().add(limit);
+    while (!isOnline && refusal.value == null && DateTime.now().isBefore(end)) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    return isOnline;
+  }
+
   static String _sentence(String s) => s.isEmpty
       ? s
       : '${s[0].toUpperCase()}${s.substring(1)}.'.replaceAll(
@@ -404,6 +447,8 @@ class WiremoteClient {
   void _onWelcome(int gen, Map<String, Object?> msg) {
     features.value = PcFeatures.fromJson(msg);
     if (isOnline) return; // only the permissions changed
+    _loginTimer?.cancel();
+    _welcomedAt = DateTime.now();
     // The PC offers again whatever is still waiting.
     offers.value = const [];
     _failures = 0;

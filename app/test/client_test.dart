@@ -275,6 +275,61 @@ void main() {
     expect(pc.calls.toSet(), {'mute'});
   });
 
+  test('what is pressed while Wi-Fi is away does not happen later', () async {
+    final wifi = await FlakyNetwork.to(pc.port);
+    addTearDown(wifi.close);
+    final client = await connectedClient(pc, files, through: wifi.port);
+    wifi.goDown();
+    // The app cannot know yet, and still says "Online".
+    expect(client.isOnline, isTrue);
+    final answer = client.request('power', {'action': 'shutdown'});
+    client.command('type_text', {'text': 'secret'});
+    client.command('mouse_click', {'button': 'left'});
+    final refused = expectLater(answer, throwsA(isA<ServerException>()));
+    await Future<void>.delayed(const Duration(milliseconds: 6500));
+    wifi.comeBack();
+    await refused;
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    expect(pc.calls, isEmpty);
+    // It recovers by itself and works again.
+    await until(() => client.isOnline);
+    client.command('set_volume', {'value': 7});
+    await until(() => pc.calls.contains('volume 7'));
+  });
+
+  test('a cut during the handshake is not a wrong certificate', () async {
+    final client = await connectedClient(pc, files);
+    var attempts = 0;
+    final cutting = await ServerSocket.bind('127.0.0.1', 0);
+    addTearDown(cutting.close);
+    cutting.listen((s) {
+      attempts++;
+      s.destroy();
+    });
+    client.settings.updatePc(client.settings.pc!.copyWith(port: cutting.port));
+    client.reconnect();
+    await until(() => attempts >= 3);
+    expect(client.refusal.value, isNull);
+  });
+
+  test('a PC that accepts but never answers is tried again', () async {
+    final silent = await ServerSocket.bind('127.0.0.1', 0);
+    addTearDown(silent.close);
+    var attempts = 0;
+    silent.listen((s) => attempts++);
+    final paired = await connectedClient(pc, files);
+    paired.stop();
+    final settings = Settings.memory()
+      ..addPc(paired.settings.pc!.copyWith(port: silent.port));
+    final client = WiremoteClient(
+      settings,
+      transport: paired.transport,
+      loginTimeout: const Duration(milliseconds: 300),
+    )..start();
+    addTearDown(client.dispose);
+    await until(() => attempts >= 3);
+  });
+
   test('stop drops the connection and does not come back', () async {
     final client = await connectedClient(pc, files);
     client.stop();
@@ -458,7 +513,7 @@ void main() {
         files.add('next', [1]),
       ]);
       await until(() => transfers.items.last.bytes > 0);
-      transfers.items.last.cancelSignal.cancel();
+      transfers.items.last.cancel();
       more.complete();
       await until(() => !transfers.isBusy);
       expect(transfers.items.last.message, 'Cancelled');
@@ -490,6 +545,65 @@ void main() {
       await until(() => client.isOnline);
       await Future<void>.delayed(const Duration(milliseconds: 200));
       expect(client.offers.value, isEmpty);
+    });
+
+    test('a download that stands still ends and can be tried again', () async {
+      final wifi = await FlakyNetwork.to(pc.port);
+      addTearDown(wifi.close);
+      await pc.cli(['devices', 'revoke', 'Test']);
+      final client = await connectedClient(
+        pc,
+        files,
+        through: wifi.port,
+        stallLimit: const Duration(seconds: 1),
+      );
+      final transfers = Transfers(client);
+      addTearDown(transfers.dispose);
+      final source = File('${pc.dir.path}/doc.pdf')
+        ..writeAsBytesSync(data(40000000));
+      await pc.cli(['send', source.path]);
+      await until(() => client.offers.value.length == 1);
+      transfers.accept(client.offers.value.single);
+      await until(() => transfers.items.single.bytes > 0);
+      wifi.goDown();
+      await until(() => !transfers.isBusy);
+      expect(files.open, 0);
+      wifi.comeBack();
+      await until(() => client.offers.value.length == 1);
+      transfers.accept(client.offers.value.single);
+      await until(() => !transfers.isBusy);
+      expect(files.saved['doc.pdf']!.length, 40000000);
+    });
+
+    test('a short gap does not fail the files still in line', () async {
+      transfers.send([
+        for (var i = 0; i < 6; i++) files.add('f$i', data(1000)),
+      ]);
+      client.reconnect();
+      await until(() => !transfers.isBusy);
+      final states = transfers.items.map((t) => t.state).toList();
+      // At most the one that was on its way when the connection broke.
+      expect(
+        states.where((s) => s == TransferState.failed).length,
+        lessThan(2),
+      );
+    });
+
+    test('cancelling a waiting file shows at once', () async {
+      final more = Completer<void>();
+      files.sources['slow'] = () async* {
+        await more.future;
+        yield data(10);
+      };
+      transfers.send([
+        const PickedFile('slow', 'slow', 10),
+        files.add('next', [1]),
+      ]);
+      transfers.items.first.cancel();
+      expect(transfers.items.first.message, 'Cancelled');
+      more.complete();
+      await until(() => !transfers.isBusy);
+      expect(File('${received().path}/next').existsSync(), isFalse);
     });
 
     test('a file that changed on the PC is reported', () async {

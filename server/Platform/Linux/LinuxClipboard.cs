@@ -15,12 +15,25 @@ internal sealed class LinuxClipboard : IClipboard
 
     private readonly CancellationTokenSource _stop = new();
     private readonly TaskCompletionSource _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private volatile string? _problem = "The desktop session has not started yet.";
+    private volatile string? _reason = "The desktop session has not started yet.";
     private volatile X11Clipboard? _x11;
 
     public event Action? Changed;
-    public string? Problem => _problem;
-    public string? WatchProblem => _problem;
+    public event Action? ProblemChanged;
+
+    private string? CurrentProblem
+    {
+        get => _reason;
+        set
+        {
+            if (_reason == value) return;
+            _reason = value;
+            ProblemChanged?.Invoke();
+        }
+    }
+
+    public string? Problem => CurrentProblem;
+    public string? WatchProblem => CurrentProblem;
 
     public void Start()
     {
@@ -39,13 +52,13 @@ internal sealed class LinuxClipboard : IClipboard
                 if (LinuxSession.IsAvailable && X11Clipboard.TryStart(() => Changed?.Invoke()) is { } x)
                 {
                     _x11 = x;
-                    _problem = null;
+                    CurrentProblem = null;
                     _ready.TrySetResult();
                     await x.Ended.WaitAsync(_stop.Token);
                     _x11 = null;
                 }
                 else if (LinuxSession.WaylandSocket != null)
-                    _problem = Tool.Exists("wl-paste") ? "This desktop does not allow clipboard access." : "Install the package wl-clipboard on the PC.";
+                    CurrentProblem = Tool.Exists("wl-paste") ? "This desktop does not allow clipboard access." : "Install the package wl-clipboard on the PC.";
             }
             catch (OperationCanceledException) { return; }
             catch (Exception ex) { Log.Warn("CLIPBOARD", $"{ex.GetType().Name}: {ex.Message}"); }
@@ -71,7 +84,7 @@ internal sealed class LinuxClipboard : IClipboard
             Log.Info("CLIPBOARD", $"wl-paste cannot watch here: {(await errors).Trim()}");
             return false;
         }
-        _problem = null;
+        CurrentProblem = null;
         _ready.TrySetResult();
         Log.Info("CLIPBOARD", "Watching the Wayland clipboard");
         string? line = await first;
@@ -81,7 +94,7 @@ internal sealed class LinuxClipboard : IClipboard
             line = await p.StandardOutput.ReadLineAsync();
         }
         _stop.Token.ThrowIfCancellationRequested();
-        _problem = "The desktop session has ended.";
+        CurrentProblem = "The desktop session has ended.";
         await Task.Delay(1000, _stop.Token);
         return true;
     }
@@ -89,7 +102,7 @@ internal sealed class LinuxClipboard : IClipboard
     public async Task<ClipboardContent> ReadTextAsync(int maxBytes, CancellationToken ct)
     {
         if (_x11 is { } x) return await x.ReadAsync(maxBytes, ct);
-        if (_problem != null) return new ClipboardContent(ClipboardKind.Unsupported);
+        if (CurrentProblem != null) return new ClipboardContent(ClipboardKind.Unsupported);
 
         var types = (Tool.Run("wl-paste", "--list-types") ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         if (types.Length == 0) return new ClipboardContent(ClipboardKind.Empty);

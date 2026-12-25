@@ -27,6 +27,8 @@ public sealed class DeviceStore
 
     /// <summary>Raised after a device was removed.</summary>
     public event Action<string>? Removed;
+    /// <summary>Raised after a device was added or removed.</summary>
+    public event Action? ListChanged;
     /// <summary>Raised after a device's permissions changed.</summary>
     public event Action<Device>? Changed;
 
@@ -73,6 +75,7 @@ public sealed class DeviceStore
             Save([.. _devices.Except(replaced), device]);
         }
         foreach (var old in replaced) Removed?.Invoke(old.Id);
+        ListChanged?.Invoke();
         return (device, token);
     }
 
@@ -98,6 +101,7 @@ public sealed class DeviceStore
             Save([.. _devices.Where(d => d.Id != id)]);
         }
         Removed?.Invoke(id);
+        ListChanged?.Invoke();
         return true;
     }
 

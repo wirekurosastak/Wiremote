@@ -80,11 +80,13 @@ Future<void> sendFiles(
 }) async {
   final scope = AppScope.read(context);
   final messenger = ScaffoldMessenger.of(context);
-  final features = scope.client.features.value;
-  if (!scope.client.isOnline) {
-    showNotice(messenger, 'The PC is not connected.');
+  // The file picker covered the app, so the connection is only coming back.
+  if (!await scope.client.waitOnline(const Duration(seconds: 10))) {
+    showNotice(messenger, 'The PC is not connected, so nothing was sent.');
     return;
   }
+  if (!context.mounted) return;
+  final features = scope.client.features.value;
   final tooLarge = files.where((f) => f.size > features.maxFileBytes);
   if (tooLarge.isNotEmpty) {
     showNotice(
@@ -248,10 +250,7 @@ class _TransferView extends StatelessWidget {
           TransferState.failed => t.message,
         },
         progress: t.isOpen ? t.progress : null,
-        actions: [
-          if (t.isOpen)
-            _iconButton(Icons.close, 'Cancel', t.cancelSignal.cancel),
-        ],
+        actions: [if (t.isOpen) _iconButton(Icons.close, 'Cancel', t.cancel)],
       );
     },
   );

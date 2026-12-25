@@ -11,6 +11,12 @@ enum TransferState { waiting, running, done, failed }
 class FileTransfer extends ChangeNotifier {
   FileTransfer(this.name, this.size, {required this.incoming});
 
+  /// Shows at once, also while other files are still ahead of this one.
+  void cancel() {
+    cancelSignal.cancel();
+    if (isOpen) _set(TransferState.failed, 'Cancelled');
+  }
+
   final String name;
   final int size;
   final bool incoming;
@@ -51,8 +57,8 @@ class Transfers extends ChangeNotifier {
     client.onTransferFailed = (id, message) {
       for (final t in items) {
         if (t.id != id || !t.isOpen) continue;
-        t.cancelSignal.cancel();
         t._set(TransferState.failed, message);
+        t.cancelSignal.cancel();
       }
     };
   }
@@ -73,14 +79,19 @@ class Transfers extends ChangeNotifier {
     final pc = client.settings.pc!;
     return _last = _last.then((_) async {
       if (t.cancelSignal.isCancelled) {
-        if (t.isOpen) t._set(TransferState.failed, 'Cancelled');
         notifyListeners();
         return;
       }
       try {
         t._set(TransferState.running);
+        // A short gap must not fail everything that is still in line.
+        await client.waitOnline(const Duration(seconds: 30));
+        if (client.settings.pc?.fingerprint != pc.fingerprint) {
+          throw const ServerException('failed', 'Another PC was chosen.');
+        }
+        if (t.cancelSignal.isCancelled) throw const CancelledException();
         final name = await work(pc);
-        t._set(TransferState.done, name);
+        if (t.isOpen) t._set(TransferState.done, name);
       } catch (e) {
         final reason = switch (e) {
           CancelledException() => 'Cancelled',
@@ -88,7 +99,10 @@ class Transfers extends ChangeNotifier {
           _ => 'The connection was lost.',
         };
         // The PC forgets the transfer and removes its partial file.
-        if (t.id != null && client.isOnline) {
+        // An offer that only the network interrupted stays, to be tried again.
+        final giveUp =
+            !t.incoming || t.cancelSignal.isCancelled || e is ServerException;
+        if (t.id != null && giveUp && client.isOnline) {
           client.command('file_cancel', {'transfer': t.id});
         }
         if (t.isOpen) t._set(TransferState.failed, reason);

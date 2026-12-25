@@ -96,17 +96,21 @@ class WebTransport implements Transport {
     // cannot do the latter.
     final xhr = web.XMLHttpRequest();
     final done = Completer<void>();
+    final stall = StallTimer(const Duration(seconds: 45), () => xhr.abort());
     xhr.open('PUT', '/api/files/$transfer');
     xhr.setRequestHeader('Authorization', 'Bearer ${pc.token}');
-    xhr.upload.onprogress = ((web.ProgressEvent e) => onProgress(
-      e.loaded.toInt(),
-    )).toJS;
+    xhr.upload.onprogress = ((web.ProgressEvent e) {
+      stall.touch();
+      onProgress(e.loaded.toInt());
+    }).toJS;
     xhr.onload = ((web.Event _) => done.complete()).toJS;
     xhr.onerror = ((web.Event _) => done.completeError(
       const ServerException('failed', 'The connection was lost.'),
     )).toJS;
     xhr.onabort = ((web.Event _) => done.completeError(
-      const CancelledException(),
+      cancel.isCancelled
+          ? const CancelledException()
+          : const ServerException('failed', 'The connection was lost.'),
     )).toJS;
     cancel.onCancel = () => xhr.abort();
     try {
@@ -123,6 +127,7 @@ class WebTransport implements Transport {
           .toDart;
       return (await _json(response))['name'] as String;
     } finally {
+      stall.stop();
       cancel.onCancel = null;
     }
   }

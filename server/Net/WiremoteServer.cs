@@ -79,6 +79,9 @@ public sealed class WiremoteServer : IAsyncDisposable
         Devices.Removed += id => Hub.Kick(id, "unauthorized");
         // Tell a connected device about its new permissions.
         Devices.Changed += d => Hub.Find(d.Id)?.Send(Welcome(d));
+        // The list of devices to send files to, and what the clipboard can do, may have changed.
+        Devices.ListChanged += WelcomeAll;
+        platform.Clipboard.ProblemChanged += WelcomeAll;
     }
 
     public string PairingLink(string code)
@@ -274,6 +277,13 @@ public sealed class WiremoteServer : IAsyncDisposable
         await WriteJsonAsync(context, new { type = "paired", token, name = _config.Name, macs = NetworkInfo.MacAddresses() });
     }
 
+    /// <summary>Devices take a second welcome as an update.</summary>
+    private void WelcomeAll()
+    {
+        foreach (var c in Hub.All)
+            if (Devices.Find(c.DeviceId) is { } d) c.Send(Welcome(d));
+    }
+
     private object Welcome(Device device) => new
     {
         type = "welcome",
@@ -327,12 +337,14 @@ public sealed class WiremoteServer : IAsyncDisposable
         foreach (var f in _features) f.Connected(connection);
         try
         {
-            await connection.RunAsync(_router, _config.ClipboardMaxBytes * 2 + 64 * 1024, _stopping.Token);
+            await connection.RunAsync(_router, _config.ClipboardMaxBytes * 2 + 64 * 1024, () =>
+            {
+                Hub.Remove(connection);
+                foreach (var f in _features) f.Disconnected(connection);
+            }, _stopping.Token);
         }
         finally
         {
-            Hub.Remove(connection);
-            foreach (var f in _features) f.Disconnected(connection);
             Log.Info("CONNECT", $"\"{device.Name}\" disconnected");
         }
     }

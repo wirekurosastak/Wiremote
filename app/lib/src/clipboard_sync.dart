@@ -12,6 +12,8 @@ class ClipboardSync {
   ClipboardSync(this.client, this.native) {
     client.onClipboard = _onFromPc;
     client.status.addListener(_onStatus);
+    // The PC's clipboard may become available later, e.g. after a login there.
+    client.features.addListener(onSettings);
   }
 
   final WiremoteClient client;
@@ -127,5 +129,6 @@ class ClipboardSync {
   void dispose() {
     client.onClipboard = null;
     client.status.removeListener(_onStatus);
+    client.features.removeListener(onSettings);
   }
 }

@@ -101,6 +101,8 @@ public interface IClipboard : IDisposable
     void Start();
     /// <summary>Null when changes can be watched, otherwise the reason why not.</summary>
     string? WatchProblem { get; }
+    /// <summary>Raised when one of the two answers below changed, e.g. because somebody logged in.</summary>
+    event Action? ProblemChanged;
     /// <summary>Null when the clipboard can be read and written, otherwise the reason why not.</summary>
     string? Problem { get; }
     Task<ClipboardContent> ReadTextAsync(int maxBytes, CancellationToken ct);

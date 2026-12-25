@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import '../pairing.dart';
@@ -56,6 +57,24 @@ class CancelledException implements Exception {
 
   @override
   String toString() => 'Cancelled';
+}
+
+/// Calls [onStall] when nothing has happened for [limit].
+class StallTimer {
+  StallTimer(this.limit, this.onStall) {
+    touch();
+  }
+
+  final Duration limit;
+  final void Function() onStall;
+  Timer? _timer;
+
+  void touch() {
+    _timer?.cancel();
+    _timer = Timer(limit, onStall);
+  }
+
+  void stop() => _timer?.cancel();
 }
 
 typedef Progress = void Function(int bytes);

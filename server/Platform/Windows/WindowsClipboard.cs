@@ -58,6 +58,7 @@ internal sealed class WindowsClipboard : IClipboard
     private volatile string? _problem = "The clipboard is not ready yet.";
 
     public event Action? Changed;
+    public event Action? ProblemChanged;
     public string? Problem => null;
     public string? WatchProblem => _problem;
 
@@ -72,6 +73,7 @@ internal sealed class WindowsClipboard : IClipboard
             RegisterClassW(new WindowClass { Procedure = Marshal.GetFunctionPointerForDelegate(_procedure), ClassName = name });
             _window = CreateWindowExW(0, name, null, 0, 0, 0, 0, 0, MessageOnly, 0, 0, 0);
             _problem = _window != 0 && AddClipboardFormatListener(_window) ? null : "Windows does not report clipboard changes.";
+            ProblemChanged?.Invoke();
             ready.SetResult();
             while (_window != 0 && GetMessageW(out var m, 0, 0, 0) > 0) DispatchMessageW(m);
         }) { IsBackground = true, Name = "clipboard" }.Start();

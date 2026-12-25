@@ -59,9 +59,17 @@ public sealed class Debounce(TimeSpan delay, Func<Task> action)
 }
 
 /// <summary>Broadcasts a state message only when it differs from the last one.</summary>
-public sealed class StateBroadcaster(Hub hub)
+public sealed class StateBroadcaster
 {
     private readonly Dictionary<string, byte[]> _last = [];
+    private readonly Hub _hub;
+
+    public StateBroadcaster(Hub hub)
+    {
+        _hub = hub;
+        // A new device got its state directly, so what was last broadcast is no longer what everybody shows.
+        hub.DeviceConnected += () => { lock (_last) _last.Clear(); };
+    }
 
     public void Send(string key, object message)
     {
@@ -71,6 +79,6 @@ public sealed class StateBroadcaster(Hub hub)
             if (_last.TryGetValue(key, out var old) && old.AsSpan().SequenceEqual(data)) return;
             _last[key] = data;
         }
-        foreach (var c in hub.All) c.SendRaw(data);
+        foreach (var c in _hub.All) c.SendRaw(data);
     }
 }

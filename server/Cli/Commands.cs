@@ -22,7 +22,8 @@ public static class Commands
           devices allow-shell <device> Let a device run any command it types
           devices deny-shell <device>  Take that permission away
           send [--to <device>] <file>...
-                                       Offer files to a phone; offers are kept for 24 hours
+                                       Offer files to a phone; kept for 24 hours, or until
+                                       the server restarts
           status                       Show the address, fingerprint and connected devices
           version, help
 

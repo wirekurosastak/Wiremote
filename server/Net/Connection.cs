@@ -20,6 +20,21 @@ public sealed class Connection
     private volatile bool _closing;
 
     public Guid Id { get; } = Guid.NewGuid();
+    /// <summary>When the welcome went out. Devices count the age of their messages from its arrival.</summary>
+    private readonly DateTime _welcomed = DateTime.UtcNow;
+    private static readonly TimeSpan MaxDelay = TimeSpan.FromSeconds(5);
+
+    /// <summary>These only stop something, so they are welcome even when late.</summary>
+    private static readonly HashSet<string> NeverTooLate = ["ping", "mouse_up", "run_cancel", "file_cancel", "clipboard_watch"];
+
+    /// <summary>
+    /// After a Wi-Fi gap or a suspend, the network still delivers what was sent before it. A shutdown must not happen
+    /// then, so messages carry the time that had passed on the device. Wall clocks, because others stop in suspend.
+    /// </summary>
+    private bool IsTooLate(Message m) =>
+        m.Has("t") && !NeverTooLate.Contains(m.Type) && !(m.Type == "power" && m.Has("action") && m.Text("action", 64) == "cancel")
+        && DateTime.UtcNow - _welcomed - TimeSpan.FromMilliseconds(m.Long("t", -1_000_000_000_000, 1_000_000_000_000)) > MaxDelay;
+
     public string DeviceId { get; }
     public string DeviceName { get; }
     public IPAddress RemoteAddress => _socket.RemoteAddress;
@@ -71,7 +86,11 @@ public sealed class Connection
     }
 
     /// <summary>Runs until the connection ends.</summary>
-    public async Task RunAsync(Router router, int maxMessageBytes, CancellationToken stopping)
+    /// <param name="router">Handles the messages.</param>
+    /// <param name="maxMessageBytes">Larger messages end the connection.</param>
+    /// <param name="ended">Called at once, before handlers that still run are waited for.</param>
+    /// <param name="stopping">The server is stopping.</param>
+    public async Task RunAsync(Router router, int maxMessageBytes, Action ended, CancellationToken stopping)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(stopping, _closed.Token);
         var ct = linked.Token;
@@ -95,6 +114,7 @@ public sealed class Connection
         {
             if (graceful) _closed.Cancel();
             else Abort();
+            ended();
             foreach (var lane in lanes.Values) lane.Writer.TryComplete();
             await Task.WhenAll([send, .. workers]);
         }
@@ -110,13 +130,19 @@ public sealed class Connection
                 // Revoked or replaced: from now on nothing is carried out any more.
                 if (_closing) continue;
                 Message message;
-                try { message = Message.Parse(data); }
+                bool late;
+                try
+                {
+                    message = Message.Parse(data);
+                    late = IsTooLate(message);
+                }
                 catch (RequestException ex)
                 {
                     SendError(null, ex.Code, ex.Message);
                     continue;
                 }
-                if (message.Type == "ping") Send(new { type = "pong" });
+                if (late) SendError(message.Id, "late", "the connection was interrupted, so this was not done");
+                else if (message.Type == "ping") Send(new { type = "pong" });
                 else if (!router.TryGet(message.Type, out var route)) SendError(message.Id, "bad_request", "unknown message type");
                 else if (route.Lane == Lane.Input) await lanes[Lane.Input].Writer.WriteAsync((message, route.Handler), ct);
                 else if (!lanes[Lane.General].Writer.TryWrite((message, route.Handler))) SendError(message.Id, "busy", "too many requests");
@@ -135,7 +161,8 @@ public sealed class Connection
         {
             await foreach (var (message, handler) in lane.ReadAllAsync(ct))
             {
-                if (_closing) continue;
+                // ReadAllAsync empties the queue before it looks at the token.
+                if (_closing || ct.IsCancellationRequested) return;
                 try
                 {
                     // Off the reader's thread: some handlers wait for system tools.

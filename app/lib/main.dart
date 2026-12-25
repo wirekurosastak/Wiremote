@@ -62,6 +62,7 @@ class _WiremoteAppState extends State<WiremoteApp> {
     );
     _settings.addListener(_onSettings);
     _client.status.addListener(_onStatus);
+    _transfers.addListener(_onTransfers);
     _native.onFound = _onFound;
     _native.onServiceStopped = () {
       _settings.stayConnected = false;
@@ -83,6 +84,13 @@ class _WiremoteAppState extends State<WiremoteApp> {
     _client.dispose();
     _visuals.dispose();
     super.dispose();
+  }
+
+  /// A file kept the connection open while the app was hidden; now it is done.
+  void _onTransfers() {
+    if (!_visible && !_transfers.isBusy && !_settings.stayConnected) {
+      _client.stop();
+    }
   }
 
   bool _visible = true;

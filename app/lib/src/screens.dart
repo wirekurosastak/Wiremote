@@ -76,7 +76,7 @@ class _HomeScreenState extends State<HomeScreen> {
       showNotice(messenger, 'The shared files could not be opened.');
       return;
     }
-    if (!await _waitOnline(scope.client)) {
+    if (!await scope.client.waitOnline(const Duration(seconds: 10))) {
       showNotice(messenger, 'The PC is not connected, so nothing was sent.');
       return;
     }
@@ -84,6 +84,7 @@ class _HomeScreenState extends State<HomeScreen> {
     try {
       switch (incoming.action) {
         case 'send_clipboard':
+          await _waitFocus();
           showNotice(messenger, await scope.clipboard.sendToPc());
         case 'files':
           await sendFiles(context, incoming.files, ask: true);
@@ -95,11 +96,14 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  static Future<bool> _waitOnline(WiremoteClient client) async {
-    for (var i = 0; i < 50 && !client.isOnline; i++) {
+  /// Android allows reading the clipboard only with focus, which comes a moment
+  /// after the app was opened.
+  static Future<void> _waitFocus() async {
+    for (var i = 0; i < 30; i++) {
+      final state = WidgetsBinding.instance.lifecycleState;
+      if (state == null || state == AppLifecycleState.resumed) return;
       await Future<void>.delayed(const Duration(milliseconds: 100));
     }
-    return client.isOnline;
   }
 
   Future<void> _shareText(

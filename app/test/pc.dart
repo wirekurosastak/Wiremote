@@ -113,6 +113,58 @@ class TestPc {
   }
 }
 
+/// A network between the app and the PC that can go away for a while, as Wi-Fi
+/// does: nothing is lost, it only arrives later.
+class FlakyNetwork {
+  FlakyNetwork._(this._server);
+
+  static Future<FlakyNetwork> to(int port) async {
+    final n = FlakyNetwork._(await ServerSocket.bind('127.0.0.1', 0));
+    n._server.listen((app) async {
+      final pc = await Socket.connect('127.0.0.1', port);
+      n._sockets.addAll([app, pc]);
+      for (final (from, to) in [(app, pc), (pc, app)]) {
+        final s = from.listen(
+          to.add,
+          onDone: to.destroy,
+          onError: (Object _) => to.destroy(),
+        );
+        to.done.ignore();
+        n._flows.add(s);
+        if (n._down) s.pause();
+      }
+    });
+    return n;
+  }
+
+  final ServerSocket _server;
+  final _sockets = <Socket>[];
+  final _flows = <StreamSubscription<Uint8List>>[];
+  bool _down = false;
+  int get port => _server.port;
+
+  void goDown() {
+    _down = true;
+    for (final f in _flows) {
+      f.pause();
+    }
+  }
+
+  void comeBack() {
+    _down = false;
+    for (final f in _flows) {
+      if (f.isPaused) f.resume();
+    }
+  }
+
+  Future<void> close() async {
+    await _server.close();
+    for (final s in _sockets) {
+      s.destroy();
+    }
+  }
+}
+
 Future<void> until(
   bool Function() condition, [
   String Function()? message,
@@ -206,9 +258,17 @@ class FakeNative extends Native {
   Future<void> stopService() async => serviceRunning = false;
 }
 
-Future<WiremoteClient> connectedClient(TestPc pc, MemoryFiles files) async {
-  final transport = IoTransport(files: files);
+Future<WiremoteClient> connectedClient(
+  TestPc pc,
+  MemoryFiles files, {
+  int? through,
+  Duration stallLimit = const Duration(seconds: 45),
+}) async {
+  final transport = IoTransport(files: files, stallLimit: stallLimit);
   final settings = Settings.memory()..addPc(await pc.pair(transport));
+  if (through != null) {
+    settings.updatePc(settings.pc!.copyWith(port: through));
+  }
   final client = WiremoteClient(settings, transport: transport)..start();
   addTearDown(client.dispose);
   await until(

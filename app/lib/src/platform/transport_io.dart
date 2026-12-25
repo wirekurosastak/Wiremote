@@ -14,41 +14,56 @@ Transport createTransport() => IoTransport();
 
 /// Phones: dart:io with a pinned certificate.
 class IoTransport implements Transport {
-  IoTransport({this.files = const NativeFiles()});
+  IoTransport({
+    this.files = const NativeFiles(),
+    this.stallLimit = const Duration(seconds: 45),
+  });
+
+  /// How long a transfer may stand still.
+  final Duration stallLimit;
 
   final NativeFiles files;
 
   /// A client that accepts exactly the certificates [accept] approves. It
   /// trusts no public authority, so there is no other way in.
-  static HttpClient _client(bool Function(Uint8List sha256) accept) {
-    final client = HttpClient(context: SecurityContext(withTrustedRoots: false))
+  static _PinnedClient _client(bool Function(Uint8List sha256) accept) {
+    final pinned = _PinnedClient();
+    final client = pinned.http
       ..connectionTimeout = const Duration(seconds: 4)
       ..findProxy = (_) => 'DIRECT';
     client.badCertificateCallback = (certificate, _, _) =>
-        accept(Uint8List.fromList(sha256.convert(certificate.der).bytes));
-    return client;
+        accept(Uint8List.fromList(sha256.convert(certificate.der).bytes)) ||
+        !(pinned.rejected = true);
+    return pinned;
   }
 
-  static HttpClient _pinned(SavedPc pc) =>
+  static _PinnedClient _pinned(SavedPc pc) =>
       _client((hash) => hex(hash) == pc.fingerprint);
 
-  static Never _translate(Object error, StackTrace stack) {
-    if (error is HandshakeException || error is TlsException) {
-      Error.throwWithStackTrace(const CertificateMismatch(), stack);
-    }
-    Error.throwWithStackTrace(error, stack);
+  /// Only a certificate that was really seen and refused is a wrong one. A
+  /// connection that breaks during the handshake throws the same exception.
+  static Never _translate(
+    _PinnedClient client,
+    Object error,
+    StackTrace stack,
+  ) {
+    Error.throwWithStackTrace(
+      client.rejected ? const CertificateMismatch() : error,
+      stack,
+    );
   }
 
   @override
   Future<MessageSocket> connect(SavedPc pc) async {
-    final client = _pinned(pc);
+    final pinned = _pinned(pc);
+    final client = pinned.http;
     try {
       final uri = Uri(scheme: 'wss', host: pc.host, port: pc.port, path: '/ws');
       return _IoSocket(
         await WebSocket.connect(uri.toString(), customClient: client),
       );
     } catch (e, s) {
-      _translate(e, s);
+      _translate(pinned, e, s);
     } finally {
       client.close();
     }
@@ -59,13 +74,20 @@ class IoTransport implements Transport {
     PairingLink link, {
     required String deviceName,
     required String installId,
-  }) async {
+  }) => _pair(link, deviceName, installId).timeout(const Duration(seconds: 15));
+
+  Future<SavedPc> _pair(
+    PairingLink link,
+    String deviceName,
+    String installId,
+  ) async {
     Uint8List? seen;
-    final client = _client((hash) {
+    final pinned = _client((hash) {
       if (!link.matches(hash)) return false;
       seen = hash;
       return true;
     });
+    final client = pinned.http;
     try {
       final request = await client.postUrl(
         Uri(
@@ -96,7 +118,7 @@ class IoTransport implements Transport {
         macs: (json['macs'] as List? ?? const []).whereType<String>().toList(),
       );
     } catch (e, s) {
-      _translate(e, s);
+      _translate(pinned, e, s);
     } finally {
       client.close(force: true);
     }
@@ -125,8 +147,12 @@ class IoTransport implements Transport {
   }
 
   @override
-  Future<Uint8List> getBytes(SavedPc pc, String path) async {
-    final client = _pinned(pc);
+  Future<Uint8List> getBytes(SavedPc pc, String path) =>
+      _getBytes(pc, path).timeout(const Duration(seconds: 15));
+
+  Future<Uint8List> _getBytes(SavedPc pc, String path) async {
+    final pinned = _pinned(pc);
+    final client = pinned.http;
     try {
       final request = await client.getUrl(pc.uri(path));
       _authorize(request, pc);
@@ -134,7 +160,7 @@ class IoTransport implements Transport {
       if (response.statusCode != 200) await _json(response);
       return await _read(response);
     } catch (e, s) {
-      _translate(e, s);
+      _translate(pinned, e, s);
     } finally {
       client.close(force: true);
     }
@@ -148,8 +174,11 @@ class IoTransport implements Transport {
     Progress onProgress,
     CancelSignal cancel,
   ) async {
-    final client = _pinned(pc);
+    final pinned = _pinned(pc);
+    final client = pinned.http;
     cancel.onCancel = () => client.close(force: true);
+    // A receiver never notices by itself that the other side is gone.
+    final stall = StallTimer(stallLimit, () => client.close(force: true));
     final digest = _DigestSink();
     final hash = sha256.startChunkedConversion(digest);
     try {
@@ -162,6 +191,7 @@ class IoTransport implements Transport {
         files.read(file as PickedFile).map((chunk) {
           if (cancel.isCancelled) throw const CancelledException();
           hash.add(chunk);
+          stall.touch();
           onProgress(sent += chunk.length);
           return chunk;
         }),
@@ -177,8 +207,9 @@ class IoTransport implements Transport {
       return done['name'] as String;
     } catch (e, s) {
       if (cancel.isCancelled) throw const CancelledException();
-      _translate(e, s);
+      _translate(pinned, e, s);
     } finally {
+      stall.stop();
       cancel.onCancel = null;
       client.close(force: true);
     }
@@ -194,8 +225,11 @@ class IoTransport implements Transport {
     Progress onProgress,
     CancelSignal cancel,
   ) async {
-    final client = _pinned(pc);
+    final pinned = _pinned(pc);
+    final client = pinned.http;
     cancel.onCancel = () => client.close(force: true);
+    // A receiver never notices by itself that the other side is gone.
+    final stall = StallTimer(stallLimit, () => client.close(force: true));
     NewDownload? target;
     try {
       final request = await client.getUrl(pc.uri('/api/files/$transfer'));
@@ -215,6 +249,7 @@ class IoTransport implements Transport {
         final bytes = chunk is Uint8List ? chunk : Uint8List.fromList(chunk);
         hash.add(bytes);
         await target.write(bytes);
+        stall.touch();
         onProgress(received += bytes.length);
       }
       hash.close();
@@ -235,14 +270,20 @@ class IoTransport implements Transport {
       return saved;
     } catch (e, s) {
       if (cancel.isCancelled) throw const CancelledException();
-      _translate(e, s);
+      _translate(pinned, e, s);
     } finally {
+      stall.stop();
       cancel.onCancel = null;
       // Leaves no partial file behind.
       await target?.discard();
       client.close(force: true);
     }
   }
+}
+
+class _PinnedClient {
+  final http = HttpClient(context: SecurityContext(withTrustedRoots: false));
+  bool rejected = false;
 }
 
 class _DigestSink implements Sink<Digest> {

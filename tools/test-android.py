@@ -135,6 +135,26 @@ def tile():
     shell("cmd", "statusbar", "add-tile", tile); shell("cmd", "statusbar", "expand-settings"); time.sleep(2)
     shell("cmd", "statusbar", "click-tile", tile); called("clipboard tile text", start)
     print("ok  the Quick Settings tile sends the clipboard")
+    shell("cmd", "statusbar", "collapse"); shell("pm", "grant", PKG, "android.permission.POST_NOTIFICATIONS")
+    top(); tap("CLIPBOARD"); switch("Stay connected in the background")
+    tell('copy "tile again"'); tap("Copy from PC"); time.sleep(1); tell('copy "y"'); start = len(log)
+    shell("input", "keyevent", "3"); time.sleep(2); connected()
+    shell("cmd", "statusbar", "expand-settings"); time.sleep(2)
+    shell("cmd", "statusbar", "click-tile", tile); called("clipboard tile again", start)
+    print("ok  also when the app is already connected")
+
+
+def picker():
+    """Needs an image with Android's file picker."""
+    with open(os.path.join(work, "picked.txt"), "w") as f: f.write("picked " * 1000)
+    adb("push", os.path.join(work, "picked.txt"), "/sdcard/Download/picked.txt")
+    shell("content", "call", "--uri", "content://media", "--method", "scan_file", "--arg", "/sdcard/Download/picked.txt")
+    top(); tap("FILES"); tap("Send files"); connected(False)
+    tap("picked.txt", scroll=False)
+    if find("Select") or find("Open"): tap("Select" if find("Select") else "Open", scroll=False)
+    target = os.path.join(work, "files", "picked.txt")
+    until("the picked file on the PC", lambda: os.path.exists(target) and open(target).read() == "picked " * 1000)
+    print("ok  sends a picked file, although the picker interrupted the connection")
 
 
 def sharing():
@@ -180,16 +200,18 @@ def files():
     print("ok  says so when a shared file cannot be read")
 
 
+def switch(label):
+    def look():
+        n = next((n for n in nodes() if label in n[0]), None)
+        if n and 300 < n[2] < 2150: return n
+        shell("input", "swipe", "40", "1700", "40", "1300", "200")
+    n = until(label, look, 30)
+    shell("input", "tap", str(n[1]), str(n[2])); time.sleep(0.8)
+
+
 def background():
     shell("pm", "grant", PKG, "android.permission.POST_NOTIFICATIONS")
     top(); tap("CLIPBOARD")
-    def switch(label):
-        def look():
-            n = next((n for n in nodes() if label in n[0]), None)
-            if n and 300 < n[2] < 2150: return n
-            shell("input", "swipe", "40", "1700", "40", "1300", "200")
-        n = until(label, look, 30)
-        shell("input", "tap", str(n[1]), str(n[2])); time.sleep(0.8)
     switch("Receive automatically"); switch("Stay connected in the background"); shot("background")
     until("the service", lambda: "ConnectionService" in shell("dumpsys", "activity", "services", PKG))
     shell("input", "keyevent", "3"); time.sleep(3)

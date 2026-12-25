@@ -11,6 +11,9 @@ public sealed class Hub
     /// <summary>Raised when the first device connects or the last one leaves.</summary>
     public event Action<bool>? AnyoneConnectedChanged;
 
+    /// <summary>Raised for every device that connects.</summary>
+    public event Action? DeviceConnected;
+
     public IReadOnlyCollection<Connection> All => [.. _byDevice.Values];
     public bool IsOnline(string deviceId) => _byDevice.ContainsKey(deviceId);
     public Connection? Find(string deviceId) => _byDevice.GetValueOrDefault(deviceId);
@@ -20,6 +23,7 @@ public sealed class Hub
         Connection? old = null;
         _byDevice.AddOrUpdate(connection.DeviceId, connection, (_, current) => { old = current; return connection; });
         old?.CloseWith(new { type = "denied", reason = "replaced" });
+        DeviceConnected?.Invoke();
         AnyoneConnectedChanged?.Invoke(true);
     }
 

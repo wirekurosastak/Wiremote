@@ -72,7 +72,7 @@ Manage devices with `wiremote devices` and `wiremote devices revoke <device>`.
 | `wiremote devices revoke <device>` | Remove a device at once |
 | `wiremote devices allow-shell <device>` | Let a device run any command it types |
 | `wiremote devices deny-shell <device>` | Take that away again |
-| `wiremote send [--to <device>] <file>...` | Offer files to a phone |
+| `wiremote send [--to <device>] <file>...` | Offer files to a phone; kept for 24 hours, or until the server restarts |
 | `wiremote status` | Address, fingerprint, who is connected |
 
 ### Saved commands

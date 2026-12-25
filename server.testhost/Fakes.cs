@@ -90,7 +90,9 @@ public sealed class FakePlatform : IAudio, IBrightness, IMedia, IDisplays, IPowe
     private event Action? ClipboardChanged;
     event Action? IClipboard.Changed { add => ClipboardChanged += value; remove => ClipboardChanged -= value; }
     public ClipboardContent Content = new(ClipboardKind.Empty);
+    public event Action? ProblemChanged;
     public string? ClipboardProblem;
+    public void ChangeClipboardProblem(string? problem) { ClipboardProblem = problem; ProblemChanged?.Invoke(); }
     public string? ClipboardWatchProblem;
     void IClipboard.Start() { }
     string? IClipboard.Problem => ClipboardProblem;

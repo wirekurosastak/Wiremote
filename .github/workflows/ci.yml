@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  push:
+    branches: [main, flutter, production]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+  DOTNET_NOLOGO: 1
+  FLUTTER_VERSION: 3.47.6
+
+jobs:
+  server-linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+      - name: Build for Linux and Windows
+        run: dotnet build Wiremote.slnx
+      - name: Test
+        run: dotnet server.tests/bin/Debug/net10.0/Wiremote.Tests.dll -noLogo -noColor
+
+  server-windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+      - name: Build
+        run: dotnet build Wiremote.slnx
+      - name: Test
+        run: dotnet server.tests/bin/Debug/net10.0-windows10.0.19041.0/Wiremote.Tests.dll -noLogo -noColor
+
+  app:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install Flutter
+        run: |
+          git clone --quiet --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - run: flutter pub get --enforce-lockfile
+        working-directory: app
+      - run: flutter analyze --fatal-infos --fatal-warnings
+        working-directory: app
+      - run: flutter test
+        working-directory: app

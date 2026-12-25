@@ -74,15 +74,23 @@ public sealed class Connection
         var lanes = Enum.GetValues<Lane>().ToDictionary(l => l, _ => Channel.CreateBounded<(Message, Func<Connection, Message, Task>)>(512));
         var send = SendLoopAsync(ct);
         var workers = lanes.Values.Select(l => WorkAsync(l.Reader, ct)).ToArray();
+        bool graceful = false;
         try
         {
             var receive = ReceiveLoopAsync(router, lanes, maxMessageBytes, ct);
             await Task.WhenAny(receive, send);
-            if (send.IsCompleted) await _socket.CloseAsync();
+            if (send.IsCompleted && !ct.IsCancellationRequested)
+            {
+                // Closing at once would reset the connection, and a reset can destroy the last message on its way.
+                await _socket.CloseAsync();
+                await Task.WhenAny(receive, Task.Delay(2000, ct));
+                graceful = receive.IsCompleted;
+            }
         }
         finally
         {
-            Abort();
+            if (graceful) _closed.Cancel();
+            else Abort();
             foreach (var lane in lanes.Values) lane.Writer.TryComplete();
             await Task.WhenAll([send, .. workers]);
         }

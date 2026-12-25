@@ -73,7 +73,10 @@ public sealed class DesktopClipboardTests
         // tools/test-real-clipboard.sh sets this, after saving what is on the clipboard.
         bool real = Environment.GetEnvironmentVariable("WIREMOTE_REAL_CLIPBOARD") == "saved";
         Assert.SkipUnless(DesktopInputTests.Inside || real, DesktopInputTests.OnlyInside);
-        await using var s = await TestServer.StartAsync(services: p => p.Services(clipboard: new LinuxClipboard()));
+        var clipboard = new LinuxClipboard();
+        await using var s = await TestServer.StartAsync(services: p => p.Services(clipboard: clipboard));
+        // Right after the start, the server still finds out what the desktop allows.
+        await TestServer.Until(() => clipboard.Problem == null, () => clipboard.Problem!);
         await using var c = await s.PairAndConnectAsync();
         c.Send(new { type = "clipboard_watch", on = true });
         await c.SettleAsync();

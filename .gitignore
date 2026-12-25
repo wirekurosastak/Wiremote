@@ -1,3 +1,6 @@
-# Ignore build output directories
+# Build output
 [Bb]in/
 [Oo]bj/
+/dist/
+/server/webroot/
+TestResults/

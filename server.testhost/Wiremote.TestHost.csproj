@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>$(HostTfm)</TargetFramework>
+    <RootNamespace>Wiremote.TestHost</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="../server/Wiremote.csproj" />
+    <InternalsVisibleTo Include="Wiremote.Tests" />
+  </ItemGroup>
+</Project>

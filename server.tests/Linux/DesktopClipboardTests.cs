@@ -1,0 +1,92 @@
+using System.Diagnostics;
+using System.Text;
+using Wiremote.Platform;
+
+namespace Wiremote.Tests;
+
+/// <summary>The real clipboard, inside the hidden test session only.</summary>
+[Collection("desktop")]
+public sealed class DesktopClipboardTests
+{
+    private static async Task<(LinuxClipboard Clipboard, Func<int> Changes)> StartAsync()
+    {
+        Assert.SkipUnless(DesktopInputTests.Inside, DesktopInputTests.OnlyInside);
+        var c = new LinuxClipboard();
+        int changes = 0;
+        c.Changed += () => Interlocked.Increment(ref changes);
+        c.Start();
+        Assert.Null(c.Problem);
+        await Task.Delay(300);
+        return (c, () => Volatile.Read(ref changes));
+    }
+
+    private static void WlCopy(string text, params string[] options)
+    {
+        using var p = Process.Start(new ProcessStartInfo("wl-copy", options) { RedirectStandardInput = true })!;
+        p.StandardInput.BaseStream.Write(Encoding.UTF8.GetBytes(text));
+        p.StandardInput.Close();
+        p.WaitForExit(5000);
+    }
+
+    private static Task<ClipboardContent> ReadAsync(IClipboard c, int max = 1_000_000) => c.ReadTextAsync(max, CancellationToken.None);
+
+    private const string Text = "árvíztűrő 😀\n\ttwo \"lines\"\n";
+
+    [Fact]
+    public async Task Wayland_reads_writes_and_reports_changes()
+    {
+        var (c, changes) = await StartAsync();
+        using var _ = c;
+        int before = changes();
+        WlCopy(Text);
+        await TestServer.Until(() => changes() > before);
+        Assert.Equal(new ClipboardContent(ClipboardKind.Text, Text), await ReadAsync(c));
+
+        before = changes();
+        await c.WriteTextAsync(Text + "2", CancellationToken.None);
+        await TestServer.Until(() => changes() > before);
+        Assert.Equal(Text + "2", Tool.Run("wl-paste", "--no-newline"));
+
+        string large = string.Concat(Enumerable.Repeat("0123456789", 90_000));
+        await c.WriteTextAsync(large, CancellationToken.None);
+        Assert.Equal(large, (await ReadAsync(c)).Text);
+        Assert.Equal(ClipboardKind.TooLarge, (await ReadAsync(c, 1000)).Kind);
+    }
+
+    [Fact]
+    public async Task Wayland_recognises_passwords_images_and_nothing()
+    {
+        var (c, _) = await StartAsync();
+        using var __ = c;
+        WlCopy("hunter2", "--sensitive");
+        Assert.Equal(new ClipboardContent(ClipboardKind.Sensitive), await ReadAsync(c));
+        WlCopy("not really a picture", "--type", "image/png");
+        Assert.Equal(ClipboardKind.Unsupported, (await ReadAsync(c)).Kind);
+        Process.Start("wl-copy", ["--clear"]).WaitForExit(5000);
+        Assert.Equal(ClipboardKind.Empty, (await ReadAsync(c)).Kind);
+    }
+
+    [Fact]
+    public async Task X11_reads_and_writes_small_and_large_text()
+    {
+        Assert.SkipUnless(DesktopInputTests.Inside, DesktopInputTests.OnlyInside);
+        // Two connections, as if two programs exchanged text.
+        int changesA = 0, changesB = 0;
+        using var a = X11Clipboard.TryStart(() => Interlocked.Increment(ref changesA))!;
+        using var b = X11Clipboard.TryStart(() => Interlocked.Increment(ref changesB))!;
+        foreach (var text in new[] { Text, string.Concat(Enumerable.Repeat("árvíz 0123456789", 60_000)), "short again" })
+        {
+            int before = Volatile.Read(ref changesB);
+            a.Write(text);
+            await TestServer.Until(() => Volatile.Read(ref changesB) > before);
+            Assert.Equal(new ClipboardContent(ClipboardKind.Text, text), await b.ReadAsync(2_000_000, CancellationToken.None));
+        }
+        a.Write(new string('x', 700_000));
+        await Task.Delay(100);
+        Assert.Equal(ClipboardKind.TooLarge, (await b.ReadAsync(1000, CancellationToken.None)).Kind);
+        // The other side takes over, and the first one notices.
+        b.Write("from b");
+        await Task.Delay(100);
+        Assert.Equal("from b", (await a.ReadAsync(1000, CancellationToken.None)).Text);
+    }
+}

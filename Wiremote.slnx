@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="server/Wiremote.csproj" />
+  <Project Path="server.testhost/Wiremote.TestHost.csproj" />
+  <Project Path="server.tests/Wiremote.Tests.csproj" />
+</Solution>

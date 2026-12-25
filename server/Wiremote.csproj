@@ -1,0 +1,52 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <!-- Keep this name: KDE's XwaylandEisNoPromptApps setting refers to it. -->
+    <AssemblyName>Wiremote</AssemblyName>
+    <RootNamespace>Wiremote</RootNamespace>
+    <!-- Both are built on every machine, so a change on Linux cannot break the Windows build unnoticed. -->
+    <TargetFrameworks>net10.0;$(WindowsTfm)</TargetFrameworks>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' != ''">
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <DebugType>embedded</DebugType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="QRCoder" Version="1.10.0" />
+    <InternalsVisibleTo Include="Wiremote.Tests" />
+    <InternalsVisibleTo Include="Wiremote.TestHost" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' == '$(WindowsTfm)'">
+    <PackageReference Include="NAudio" Version="3.0.1" />
+    <PackageReference Include="NAudio.Wasapi" Version="3.0.1" />
+    <PackageReference Include="System.Management" Version="9.0.0" />
+    <Compile Remove="Platform/Linux/**" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' != '$(WindowsTfm)'">
+    <Compile Remove="Platform/Windows/**" />
+  </ItemGroup>
+
+  <!-- The Flutter web build. build.sh puts it here; see README. -->
+  <ItemGroup>
+    <EmbeddedResource Include="webroot/**" LogicalName="web/%(RecursiveDir)%(Filename)%(Extension)" WithCulture="false" />
+  </ItemGroup>
+
+  <Target Name="RequireWebUi" BeforeTargets="PrepareForPublish" Condition="!Exists('webroot/index.html') And '$(AllowNoWebUi)' != 'true'">
+    <Error Text="The web UI is missing. Run ./build.sh web first, or pass -p:AllowNoWebUi=true to publish without it." />
+  </Target>
+
+</Project>

@@ -1,0 +1,15 @@
+<Project>
+  <PropertyGroup>
+    <Version>1.1.0</Version>
+    <LangVersion>latest</LangVersion>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <WindowsTfm>net10.0-windows10.0.19041.0</WindowsTfm>
+    <!-- The framework that runs on the machine doing the build. -->
+    <HostTfm>net10.0</HostTfm>
+    <HostTfm Condition="$([MSBuild]::IsOSPlatform('windows'))">$(WindowsTfm)</HostTfm>
+  </PropertyGroup>
+</Project>

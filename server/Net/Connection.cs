@@ -11,6 +11,8 @@ public sealed class Connection
     private const int MaxQueuedMessages = 1024;
     private const long MaxQueuedBytes = 16 * 1024 * 1024;
 
+    private static readonly TimeSpan CloseLimit = TimeSpan.FromSeconds(2);
+
     private readonly IClientSocket _socket;
     private readonly Channel<byte[]> _outgoing = Channel.CreateBounded<byte[]>(MaxQueuedMessages);
     private readonly CancellationTokenSource _closed = new();
@@ -64,6 +66,8 @@ public sealed class Connection
         _closing = true;
         _outgoing.Writer.TryWrite(Wire.Encode(lastMessage));
         _outgoing.Writer.TryComplete();
+        // A device that does not read would never let the last message out, and so never be cut off.
+        _ = Task.Delay(CloseLimit).ContinueWith(_ => Abort(), TaskScheduler.Default);
     }
 
     /// <summary>Runs until the connection ends.</summary>
@@ -103,6 +107,8 @@ public sealed class Connection
         {
             while (await _socket.ReceiveAsync(maxBytes, ct) is { } data)
             {
+                // Revoked or replaced: from now on nothing is carried out any more.
+                if (_closing) continue;
                 Message message;
                 try { message = Message.Parse(data); }
                 catch (RequestException ex)
@@ -129,6 +135,7 @@ public sealed class Connection
         {
             await foreach (var (message, handler) in lane.ReadAllAsync(ct))
             {
+                if (_closing) continue;
                 try
                 {
                     // Off the reader's thread: some handlers wait for system tools.

@@ -39,6 +39,8 @@ public interface IBrightness : IDisposable
 {
     event Action? Changed;
     void Start();
+    /// <summary>False while nobody is connected, so the PC does no pointless polling.</summary>
+    void SetWatching(bool watching);
     BrightnessState Get();
     void Set(int percent);
 }

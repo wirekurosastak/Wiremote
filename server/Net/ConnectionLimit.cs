@@ -11,7 +11,7 @@ internal sealed class ConnectionLimit(int perAddress)
 
     public ConnectionDelegate Wrap(ConnectionDelegate next) => async context =>
     {
-        var address = (context.RemoteEndPoint as IPEndPoint)?.Address ?? IPAddress.None;
+        var address = AddressKey.Of((context.RemoteEndPoint as IPEndPoint)?.Address);
         int count = _open.AddOrUpdate(address, 1, (_, n) => n + 1);
         try
         {

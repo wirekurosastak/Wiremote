@@ -149,6 +149,8 @@ public sealed class FileFeature : Feature
         string? to = m.Has("to") ? m.Text("to", 64) : null;
         if (to != null && (to == c.DeviceId || _devices.Find(to) == null)) throw RequestException.NotFound("this device is not paired");
         RequireRoom(t => t.UploadBy == c.DeviceId);
+        // Finished files that wait for the other device count too, or they could pile up without end.
+        if (to != null) RequireRoom(t => t.DownloadBy == to);
 
         string dir = to == null ? _config.ResolveFilesDir() : _spool;
         Directory.CreateDirectory(dir);

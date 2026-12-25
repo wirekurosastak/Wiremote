@@ -118,19 +118,16 @@ class _WiremoteAppState extends State<WiremoteApp> {
     }
   }
 
-  /// A saved PC announced itself. The certificate still decides whether it
-  /// really is that PC; this only tells where to look.
+  /// A saved PC announced itself. Anyone can claim to be it, so the address is
+  /// only tried; the certificate decides.
   void _onFound(FoundPc found) {
-    for (final pc in _settings.pcs) {
-      if (base32(Uint8List.fromList(unhex(pc.fingerprint)), 20) != found.id ||
-          (pc.host == found.host && pc.port == found.port)) {
-        continue;
-      }
-      _settings.updatePc(pc.copyWith(host: found.host, port: found.port));
-      if (pc.fingerprint == _settings.pc?.fingerprint && !_client.isOnline) {
-        _client.reconnect();
-      }
+    final pc = _settings.pc;
+    if (pc == null ||
+        (pc.host == found.host && pc.port == found.port) ||
+        base32(Uint8List.fromList(unhex(pc.fingerprint)), 20) != found.id) {
+      return;
     }
+    _client.tryAddress(found.host, found.port);
   }
 
   void _onSettings() {

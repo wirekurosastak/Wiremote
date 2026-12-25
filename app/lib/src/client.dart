@@ -67,6 +67,11 @@ class WiremoteClient {
   /// Called with the transfer's id when the PC gave up on it.
   void Function(String transfer, String message)? onTransferFailed;
 
+  /// An address the PC may have moved to. Saved only once that PC answered
+  /// with the right certificate, because anyone can announce an address.
+  SavedPc? _candidate;
+  final _wrongAddresses = <String>{};
+
   MessageSocket? _socket;
   SavedPc? _pc;
   bool _connecting = false;
@@ -89,6 +94,23 @@ class WiremoteClient {
     _connect();
   }
 
+  /// Try another address for the PC in use, e.g. one found on the network.
+  void tryAddress(String host, int port) {
+    final pc = settings.pc;
+    if (!_active ||
+        pc == null ||
+        isOnline ||
+        _wrongAddresses.contains('$host:$port') ||
+        (refusal.value != null && refusal.value != Refusal.certificate)) {
+      return;
+    }
+    _reconnectTimer?.cancel();
+    _teardown();
+    refusal.value = null;
+    _candidate = pc.copyWith(host: host, port: port);
+    _connect();
+  }
+
   /// Drop the connection and stop reconnecting. Called when the app is hidden.
   void stop() {
     _active = false;
@@ -103,6 +125,8 @@ class WiremoteClient {
     _failures = 0;
     refusal.value = null;
     _queue.clear();
+    _candidate = null;
+    _wrongAddresses.clear();
     if (settings.pc?.fingerprint != _pc?.fingerprint) _forgetState();
     if (_active) _connect();
   }
@@ -186,7 +210,9 @@ class WiremoteClient {
 
   Future<void> _connect() async {
     _reconnectTimer?.cancel();
-    final pc = settings.pc;
+    final candidate = _candidate;
+    _candidate = null;
+    final pc = candidate ?? settings.pc;
     if (!_active ||
         pc == null ||
         _socket != null ||
@@ -222,9 +248,10 @@ class WiremoteClient {
       if (gen != _generation) return;
       _connecting = false;
       status.value = ConnectionStatus.offline;
-      // Not a reason to give up: another device may have this address today,
-      // and the PC may come back.
-      if (e is CertificateMismatch) {
+      if (e is CertificateMismatch && candidate != null) {
+        _wrongAddresses.add('${pc.host}:${pc.port}');
+        _scheduleReconnect();
+      } else if (e is CertificateMismatch) {
         _refuse(Refusal.certificate, e.toString());
       } else {
         _scheduleReconnect();
@@ -390,12 +417,18 @@ class WiremoteClient {
     for (final q in recent) {
       _send(q.message);
     }
-    final pc = settings.pc;
+    _wrongAddresses.clear();
+    final pc = _pc;
     final macs = msg['macs'];
-    if (pc != null && macs is List && pc.fingerprint == _pc?.fingerprint) {
+    if (pc != null &&
+        macs is List &&
+        pc.fingerprint == settings.pc?.fingerprint) {
       final list = macs.whereType<String>().toList();
       final name = msg['name'] is String ? msg['name'] as String : pc.name;
-      if (name != pc.name || (list.isNotEmpty && !listEquals(list, pc.macs))) {
+      if (pc.host != settings.pc!.host ||
+          pc.port != settings.pc!.port ||
+          name != pc.name ||
+          (list.isNotEmpty && !listEquals(list, pc.macs))) {
         settings.updatePc(
           pc.copyWith(name: name, macs: list.isEmpty ? null : list),
         );

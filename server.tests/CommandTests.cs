@@ -297,6 +297,9 @@ public sealed class CommandTests
         Assert.DoesNotContain("output-secret", log);
         Assert.DoesNotContain("typed-command", log);
         Assert.False(LogCapture.Contains("typed-command"));
+        // Without a description, systemd would note the whole command line in the journal.
+        var info = NativePlatform.CreateLauncher().Shell("x", "echo hi");
+        if (info.FileName == "systemd-run") Assert.Contains("--description=Wiremote command", info.ArgumentList);
     }
 
     [Fact]

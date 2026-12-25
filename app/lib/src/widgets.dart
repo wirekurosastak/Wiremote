@@ -1086,6 +1086,8 @@ Future<T?> showPanel<T>(
             Text(
               title,
               textAlign: TextAlign.center,
+              maxLines: 8,
+              overflow: TextOverflow.ellipsis,
               style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700),
             ),
             const SizedBox.shrink(),

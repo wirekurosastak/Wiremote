@@ -294,6 +294,49 @@ public sealed class SecurityTests
         return bytes;
     }
 
+    /// <summary>The device stops reading, so the server's last message to it never gets out.</summary>
+    [Fact]
+    public async Task A_revoked_device_is_cut_off_even_if_it_does_not_read()
+    {
+        await using var s = await TestServer.StartAsync();
+        string token = await s.PairAsync("Lost phone");
+        using var ws = new ClientWebSocket();
+        ws.Options.RemoteCertificateValidationCallback = (_, _, _, _) => true;
+        await ws.ConnectAsync(new Uri($"wss://127.0.0.1:{s.Server.Port}/ws"), CancellationToken.None);
+        Task Send(object m) => ws.SendAsync(JsonSerializer.SerializeToUtf8Bytes(m), WebSocketMessageType.Text, true, CancellationToken.None);
+        await Send(new { type = "hello", protocol = Wire.Version, token });
+        await Send(new { type = "clipboard_set", text = new string('x', 1_000_000) });
+        for (int i = 0; i < 12; i++) await Send(new { type = "clipboard_get", id = i });
+        await Send(new { type = "mouse_move", dx = 1, dy = 1 });
+        await s.WaitForCallAsync("move 1 1");
+        await Task.Delay(500);
+        s.Server.Devices.Remove(s.Server.Devices.All.Single().Id);
+        await Assert.ThrowsAnyAsync<Exception>(async () =>
+        {
+            for (int i = 0; i < 100; i++)
+            {
+                await Send(new { type = "mouse_move", dx = 7, dy = 7 });
+                await Task.Delay(50);
+            }
+        });
+        Assert.DoesNotContain("move 7 7", s.Pc.Calls);
+    }
+
+    [Fact]
+    public async Task One_machine_cannot_use_up_all_logins()
+    {
+        await using var s = await TestServer.StartAsync();
+        var silent = new List<TestClient>();
+        try
+        {
+            for (int i = 0; i < 4; i++) silent.Add(await s.OpenSocketAsync());
+            await Assert.ThrowsAsync<WebSocketException>(() => s.OpenSocketAsync());
+        }
+        finally { foreach (var c in silent) await c.DisposeAsync(); }
+        Assert.Equal(IPAddress.Parse("2001:db8:1:2::"), Net.AddressKey.Of(IPAddress.Parse("2001:db8:1:2:3:4:5:6")));
+        Assert.Equal(IPAddress.Parse("10.0.0.1"), Net.AddressKey.Of(IPAddress.Parse("::ffff:10.0.0.1")));
+    }
+
     [Fact]
     public async Task Certificate_and_devices_survive_a_restart()
     {

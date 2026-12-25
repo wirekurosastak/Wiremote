@@ -9,6 +9,9 @@ internal sealed class WindowsBrightness : IBrightness
     
     public event Action? Changed;
 
+    /// <summary>Windows reports changes by itself.</summary>
+    public void SetWatching(bool watching) { }
+
     public void Start()
     {
         try

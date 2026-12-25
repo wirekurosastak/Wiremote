@@ -86,11 +86,8 @@ class _HomeScreenState extends State<HomeScreen> {
         case 'send_clipboard':
           showNotice(messenger, await scope.clipboard.sendToPc());
         case 'files':
-          await sendFiles(context, incoming.files);
-        case 'send_text':
-          await scope.clipboard.sendText(incoming.text!);
-          showNotice(messenger, 'Sent to the PC.');
-        case 'text':
+          await sendFiles(context, incoming.files, ask: true);
+        case 'send_text' || 'text':
           await _shareText(scope, messenger, incoming.text!);
       }
     } catch (e) {
@@ -110,16 +107,15 @@ class _HomeScreenState extends State<HomeScreen> {
     ScaffoldMessengerState messenger,
     String text,
   ) async {
+    // Always ask: another app can send text here without the user's doing, and
+    // what is on the PC's clipboard gets pasted without a second look.
     final link = findLink(text);
-    var action = 'copy';
-    if (link != null) {
-      final choice = await choose(context, 'Shared link', const [
-        ('open', 'Open on the PC'),
-        ('copy', 'Copy to the PC clipboard'),
-      ]);
-      if (choice == null) return;
-      action = choice;
-    }
+    final preview = text.length > 200 ? '${text.substring(0, 200)}…' : text;
+    final action = await choose(context, preview, [
+      if (link != null) ('open', 'Open on the PC'),
+      ('copy', 'Copy to the PC clipboard'),
+    ]);
+    if (action == null) return;
     if (action == 'open') {
       await scope.client.request('open_url', {'url': link});
       showNotice(messenger, 'Opened on the PC.');

@@ -392,6 +392,8 @@ The simplest secure option was chosen each time. Where this section differs from
 - The mDNS responder is about 200 lines of our own instead of a package. It works next to Avahi.
 - systemd replaces `$NAME` in arguments of `systemd-run`; it is told not to. A test found this.
 - .NET's "do not overwrite" move is not atomic on Linux. The name is reserved first. A test found this too.
+- The executables are not compressed: 115 MB instead of 56 MB on disk, but 9 MB instead of 41 MB of private memory.
+- With nobody connected, nothing is polled. Idle CPU use was measured as zero.
 - Commands that leave children behind when they end have those children stopped as well. Use `detached` to keep them.
 
 **Input on KDE**
@@ -405,7 +407,8 @@ The simplest secure option was chosen each time. Where this section differs from
 - Android 10 is the oldest supported version. Saving to Downloads would otherwise need a storage permission.
 - Kotlin code replaces plugins for files, sharing, the tile, the service and discovery. `mobile_scanner` is the only
   new plugin.
-- The app can be asked by other apps to send text or files, as any share target can. Opening a link always asks first.
+- Text, links and files from other apps are sent only after a confirmation, because apps can start the share target by
+  themselves.
 - iOS has no file transfer and no background connection.
 - A browser with two tabs: the newer tab wins, and the older one says so instead of fighting back.
 - Automatic clipboard sync does not exist in browsers; the buttons do.

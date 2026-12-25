@@ -13,6 +13,7 @@ internal sealed class LinuxBrightness : IBrightness
         "org.gnome.SettingsDaemon.Power.Screen", "Brightness"];
 
     private readonly Lock _gate = new();
+    private readonly Lock _pollGate = new();
     private Backend _backend;
     private int _kdeMax = 10000;
     private string _output = "";
@@ -23,7 +24,18 @@ internal sealed class LinuxBrightness : IBrightness
 
     public event Action? Changed;
 
-    public void Start() => _poll = new Timer(_ =>
+    public void Start() { }
+
+    public void SetWatching(bool watching)
+    {
+        lock (_pollGate)
+        {
+            _poll?.Dispose();
+            _poll = watching ? new Timer(_ => Poll(), null, 2000, 2000) : null;
+        }
+    }
+
+    private void Poll()
     {
         try
         {
@@ -31,7 +43,7 @@ internal sealed class LinuxBrightness : IBrightness
             if (b.Supported && Interlocked.Exchange(ref _last, b.Value) != b.Value) Changed?.Invoke();
         }
         catch (Exception ex) { Log.Warn("BRIGHT", ex.Message); }
-    }, null, 2000, 2000);
+    }
 
     /// <summary>busctl prints an integer as "i 42".</summary>
     private static int? BusInt(params string[] args) =>
@@ -119,5 +131,5 @@ internal sealed class LinuxBrightness : IBrightness
         }
     }
 
-    public void Dispose() => _poll?.Dispose();
+    public void Dispose() => SetWatching(false);
 }

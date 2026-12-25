@@ -529,7 +529,7 @@ void main() {
     await tester.pump(const Duration(seconds: 5));
   });
 
-  testWidgets('a shared link asks what to do; selected text is just sent', (
+  testWidgets('whatever other apps hand over is sent only after a tap', (
     tester,
   ) async {
     await pumpApp(tester);
@@ -545,6 +545,10 @@ void main() {
     ]);
     native.incoming = const Incoming('send_text', 'selected', []);
     native.onIncoming!();
+    await tester.pumpAndSettle();
+    // Another app could have sent this by itself, so nothing goes out yet.
+    expect(client.sent.last[0], 'open_url');
+    await tester.tap(find.text('Copy to the PC clipboard'));
     await tester.pumpAndSettle();
     expect(client.sent.last, [
       'clipboard_set',

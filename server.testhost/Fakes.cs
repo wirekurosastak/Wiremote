@@ -44,6 +44,7 @@ public sealed class FakePlatform : IAudio, IBrightness, IMedia, IDisplays, IPowe
     event Action? IBrightness.Changed { add => BrightnessChanged += value; remove => BrightnessChanged -= value; }
     public int Brightness = 70;
     void IBrightness.Start() { }
+    void IBrightness.SetWatching(bool watching) { }
     BrightnessState IBrightness.Get() => new(true, Brightness);
     void IBrightness.Set(int percent) { Brightness = percent; Record($"brightness {percent}"); BrightnessChanged?.Invoke(); }
 

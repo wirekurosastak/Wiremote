@@ -20,6 +20,8 @@ Someone on the same network, for example on your Wi-Fi, who
 A **hostile web page** in your browser: requests from other origins are refused, and so are requests under a foreign
 host name (DNS rebinding).
 
+A **malicious app** on the phone: what other apps hand to Wiremote is shown first and sent only after you confirm.
+
 A **hostile file name or message** from a paired device: names are cleaned, existing files are never replaced, every
 message is checked, and ids are compared with what the PC itself reported before they reach a system tool.
 

@@ -19,7 +19,8 @@ namespace Wiremote.Net;
 public sealed class WiremoteServer : IAsyncDisposable
 {
     private static readonly TimeSpan LoginTimeout = TimeSpan.FromSeconds(10);
-    private const int MaxPendingLogins = 32;
+    private const int MaxPendingLogins = 64;
+    private const int MaxPendingLoginsPerAddress = 4;
 
     private readonly ServerConfig _config;
     private readonly PlatformServices _platform;
@@ -32,7 +33,9 @@ public sealed class WiremoteServer : IAsyncDisposable
     private readonly CancellationTokenSource _stopping = new();
     private WebApplication? _app;
     private Discovery? _discovery;
-    private int _pendingLogins;
+    private readonly Lock _pendingGate = new();
+    private readonly Dictionary<IPAddress, int> _pendingLogins = [];
+    private readonly FailureLimiter _logLimiter;
 
     public Hub Hub { get; } = new();
     public DeviceStore Devices { get; }
@@ -50,6 +53,7 @@ public sealed class WiremoteServer : IAsyncDisposable
         _time = time ?? TimeProvider.System;
         _guard = new RequestGuard(config);
         _limiter = new FailureLimiter(_time);
+        _logLimiter = new FailureLimiter(_time);
         paths.Create();
         Certificate = ServerCertificate.LoadOrCreate(paths.CertificateFile);
         Devices = new DeviceStore(paths.DevicesFile);
@@ -156,7 +160,7 @@ public sealed class WiremoteServer : IAsyncDisposable
         headers["Cross-Origin-Opener-Policy"] = "same-origin";
         if (!_guard.IsHostAllowed(context.Request.Host) || !RequestGuard.IsOriginAllowed(context.Request))
         {
-            Log.Warn("SECURITY", $"Rejected a request from {context.Connection.RemoteIpAddress} for a foreign host or origin");
+            LogRejection("SECURITY", $"Rejected a request from {Remote(context)} for a foreign host or origin", Remote(context));
             await RejectAsync(context, 403, "forbidden");
             return;
         }
@@ -262,7 +266,7 @@ public sealed class WiremoteServer : IAsyncDisposable
         if (token == null)
         {
             _limiter.Fail(remote);
-            Log.Warn("PAIR", $"Rejected a pairing attempt from {remote}");
+            LogRejection("PAIR", $"Rejected a pairing attempt from {remote}", remote);
             await RejectAsync(context, 403, "pairing_failed", "The code is wrong, was already used, or has expired.");
             return;
         }
@@ -290,9 +294,8 @@ public sealed class WiremoteServer : IAsyncDisposable
             return;
         }
         var remote = Remote(context);
-        if (Interlocked.Increment(ref _pendingLogins) > MaxPendingLogins)
+        if (!TryBeginLogin(AddressKey.Of(remote)))
         {
-            Interlocked.Decrement(ref _pendingLogins);
             await RejectAsync(context, 503, "busy");
             return;
         }
@@ -306,7 +309,7 @@ public sealed class WiremoteServer : IAsyncDisposable
         }
         finally
         {
-            Interlocked.Decrement(ref _pendingLogins);
+            EndLogin(AddressKey.Of(remote));
         }
         if (device == null)
         {
@@ -334,6 +337,32 @@ public sealed class WiremoteServer : IAsyncDisposable
         }
     }
 
+    /// <summary>Limited per machine, so that one of them cannot keep everybody else waiting.</summary>
+    private bool TryBeginLogin(IPAddress from)
+    {
+        lock (_pendingGate)
+        {
+            int mine = _pendingLogins.GetValueOrDefault(from);
+            if (mine >= MaxPendingLoginsPerAddress || _pendingLogins.Values.Sum() >= MaxPendingLogins) return false;
+            _pendingLogins[from] = mine + 1;
+            return true;
+        }
+    }
+
+    private void EndLogin(IPAddress from)
+    {
+        lock (_pendingGate)
+        {
+            if (--_pendingLogins[from] == 0) _pendingLogins.Remove(from);
+        }
+    }
+
+    /// <summary>Logs only the first rejections of each machine per minute, so that nobody can fill the disk.</summary>
+    private void LogRejection(string tag, string message, IPAddress from)
+    {
+        if (!_logLimiter.Fail(from)) Log.Warn(tag, message);
+    }
+
     /// <summary>The first message must be a valid hello. Until then the socket receives nothing but a refusal.</summary>
     private async Task<Device?> LoginAsync(IClientSocket socket)
     {
@@ -356,7 +385,7 @@ public sealed class WiremoteServer : IAsyncDisposable
             if (Devices.Authenticate(hello.Has("token") ? hello.Text("token", 200) : null) is { } device) return device;
 
             bool blocked = _limiter.Fail(socket.RemoteAddress);
-            Log.Warn("SECURITY", $"Rejected a login from {socket.RemoteAddress}");
+            LogRejection("SECURITY", $"Rejected a login from {socket.RemoteAddress}", socket.RemoteAddress);
             if (blocked) await Task.Delay(TimeSpan.FromSeconds(3), timeout.Token);
             return await Deny(new { type = "denied", reason = "unauthorized" });
         }

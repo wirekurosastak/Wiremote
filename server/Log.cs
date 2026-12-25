@@ -12,13 +12,13 @@ public static class Log
     public static void Warn(string tag, string message) => Write(tag, message, ConsoleColor.Yellow);
     public static void Error(string tag, string message) => Write(tag, message, ConsoleColor.Red);
 
+    private const int MaxFileBytes = 1024 * 1024;
     private static StreamWriter? _file;
 
     /// <summary>Also writes to a file, for Windows, where the server has no visible console. Starts over at 1 MB.</summary>
     public static void UseFile(string path)
     {
-        bool full = File.Exists(path) && new FileInfo(path).Length > 1024 * 1024;
-        _file = new StreamWriter(AppPaths.CreatePrivateFile(path, full ? FileMode.Create : FileMode.Append)) { AutoFlush = true };
+        _file = new StreamWriter(AppPaths.CreatePrivateFile(path, FileMode.Append)) { AutoFlush = true };
     }
 
     private static void Write(string tag, string message, ConsoleColor color)
@@ -27,6 +27,7 @@ public static class Log
         Written?.Invoke($"{tag} {message}");
         lock (Gate)
         {
+            if (_file?.BaseStream.Length > MaxFileBytes) _file.BaseStream.SetLength(0);
             _file?.WriteLine($"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {tag,-10}{message}");
             if (Console.IsOutputRedirected)
             {

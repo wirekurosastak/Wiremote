@@ -17,9 +17,12 @@ internal sealed class LinuxLauncher(bool? useSystemd = null) : IProcessLauncher
     private readonly Lazy<bool> _systemd = new(() => useSystemd ?? (Tool.Exists("systemd-run")
         && Tool.Run("systemctl", "--user", "show", "--property=Version") is { Length: > 0 }));
 
+    /// <summary>Without a description of its own, systemd writes the whole command line into the journal.</summary>
+    private static readonly string[] BasicOptions = ["--user", "--scope", "--quiet", "--collect", "--description=Wiremote command"];
+
     /// <summary>Since version 254 systemd-run replaces $NAME in arguments unless told not to; older versions never do.</summary>
     private static readonly Lazy<string[]> ScopeOptions = new(() => Tool.Run("systemd-run", "--help")?.Contains("--expand-environment") == true
-        ? ["--user", "--scope", "--quiet", "--collect", "--expand-environment=no"] : ["--user", "--scope", "--quiet", "--collect"]);
+        ? [.. BasicOptions, "--expand-environment=no"] : BasicOptions);
 
     private static string Unit(string runId) => $"wiremote-run-{runId}.scope";
 

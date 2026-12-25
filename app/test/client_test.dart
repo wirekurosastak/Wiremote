@@ -170,6 +170,28 @@ void main() {
     expect(requests, 0, reason: 'the token must never leave the phone');
   });
 
+  test(
+    'a new address is saved only after the right PC answered there',
+    () async {
+      final client = await connectedClient(pc, files);
+      final (dir, oldPort) = (pc.dir, pc.port);
+      final impostor = await TestPc.start();
+      addTearDown(impostor.dispose);
+      await pc.kill();
+      await until(() => !client.isOnline);
+      // Somebody else claims to be our PC.
+      client.tryAddress('127.0.0.1', impostor.port);
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      expect(client.settings.pc!.port, oldPort);
+      expect(client.refusal.value, isNull);
+      pc = await TestPc.start(dir: dir);
+      expect(pc.port, isNot(oldPort));
+      client.tryAddress('127.0.0.1', pc.port);
+      await until(() => client.isOnline);
+      expect(client.settings.pc!.port, pc.port);
+    },
+  );
+
   test('a used code is refused with a clear message', () async {
     final transport = IoTransport(files: files);
     final link = PairingLink.parse(await pc.pairingLink())!;

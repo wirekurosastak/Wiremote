@@ -72,7 +72,12 @@ class FilesSection extends StatelessWidget {
 }
 
 /// Sends files to the PC, or asks where to when other devices are paired.
-Future<void> sendFiles(BuildContext context, List<OutgoingFile> files) async {
+/// [ask] always asks, for files that another app handed over.
+Future<void> sendFiles(
+  BuildContext context,
+  List<OutgoingFile> files, {
+  bool ask = false,
+}) async {
   final scope = AppScope.read(context);
   final messenger = ScaffoldMessenger.of(context);
   final features = scope.client.features.value;
@@ -89,11 +94,14 @@ Future<void> sendFiles(BuildContext context, List<OutgoingFile> files) async {
     return;
   }
   String? to;
-  if (features.otherDevices.isNotEmpty) {
-    final choice = await choose(context, 'Send to', [
-      ('', scope.settings.pc?.name ?? 'PC'),
-      ...features.otherDevices,
-    ]);
+  if (ask || features.otherDevices.isNotEmpty) {
+    final choice = await choose(
+      context,
+      files.length == 1
+          ? 'Send ${files.single.name} to'
+          : 'Send ${files.length} files to',
+      [('', scope.settings.pc?.name ?? 'PC'), ...features.otherDevices],
+    );
     if (choice == null) return;
     to = choice.isEmpty ? null : choice;
   }

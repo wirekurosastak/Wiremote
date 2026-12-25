@@ -18,6 +18,7 @@ public sealed class FailureLimiter(TimeProvider time)
     /// <summary>Records a failure. True when this address has failed too often and must wait.</summary>
     public bool Fail(IPAddress address)
     {
+        address = Net.AddressKey.Of(address);
         var now = time.GetUtcNow();
         if (_entries.Count > 1000)
         {
@@ -30,5 +31,5 @@ public sealed class FailureLimiter(TimeProvider time)
     }
 
     public bool IsBlocked(IPAddress address) =>
-        _entries.TryGetValue(address, out var e) && e.Count > Allowed && time.GetUtcNow() - e.Start <= Period;
+        _entries.TryGetValue(Net.AddressKey.Of(address), out var e) && e.Count > Allowed && time.GetUtcNow() - e.Start <= Period;
 }

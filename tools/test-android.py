@@ -140,9 +140,9 @@ def tile():
 def sharing():
     top(); start = len(log)
     intent("-a", "android.intent.action.PROCESS_TEXT", "-t", "text/plain", "--es", "android.intent.extra.PROCESS_TEXT", "selected words")
-    called("clipboard selected words", start)
+    tap("Copy to the PC clipboard", scroll=False); called("clipboard selected words", start)
     intent("-a", "android.intent.action.SEND", "-t", "text/plain", "--es", "android.intent.extra.TEXT", "shared words")
-    called("clipboard shared words", start)
+    tap("Copy to the PC clipboard", scroll=False); called("clipboard shared words", start)
     intent("-a", "android.intent.action.SEND", "-t", "text/plain", "--es", "android.intent.extra.TEXT", "Title https://example.com/a?b=1")
     tap("Open on the PC", scroll=False); called("open https://example.com/a?b=1", start)
     print("ok  selected text, shared text and shared links reach the PC")
@@ -167,7 +167,7 @@ def files():
         row = until("the media entry", lambda: re.search(r"_id=(\d+)", shell("content", "query", "--uri", "content://media/external/downloads", "--projection", "_id", "--where", f"_display_name='{name}'")))
         intent("-a", "android.intent.action.SEND", "-t", "application/octet-stream", "--eu", "android.intent.extra.STREAM", f"content://media/external/downloads/{row.group(1)}")
     # Android lets the app read the files it saved itself.
-    share("big (1).bin")
+    share("big (1).bin"); tap("Test PC" if find("Test PC") else os.uname().nodename, scroll=False)
     target = os.path.join(work, "files", "big (1).bin")
     until("the shared file on the PC", lambda: os.path.exists(target) and os.path.getsize(target) == len(data), 40)
     assert open(target, "rb").read() == data

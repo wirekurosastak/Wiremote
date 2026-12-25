@@ -18,6 +18,7 @@ public sealed class BrightnessFeature : Feature
             return Task.CompletedTask;
         });
         _brightness.Changed += refresh.Trigger;
+        hub.AnyoneConnectedChanged += _brightness.SetWatching;
     }
 
     private object State()

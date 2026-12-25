@@ -355,6 +355,25 @@ public sealed class FileTests
         Assert.False(Directory.Exists(s.Config.FilesDir));
     }
 
+    [Fact]
+    public async Task One_device_cannot_bury_another_in_offers()
+    {
+        await using var s = await TestServer.StartAsync();
+        string a = await s.PairAsync("A"), b = await s.PairAsync("B");
+        await using var ca = await s.ConnectAsync(a);
+        string to = s.Server.Devices.All.Single(d => d.Name == "B").Id;
+        for (int i = 0; i < 200; i++)
+        {
+            string id = await OfferAsync(ca, "x", 0, to);
+            (await PutAsync(s, a, id, new ByteArrayContent([]))).Dispose();
+            (await FinishAsync(s, a, id, null)).Dispose();
+        }
+        ca.Send(new { type = "file_offer", name = "x", size = 0, to });
+        await ca.WaitForErrorAsync("busy");
+        await using var cb = await s.ConnectAsync(b);
+        await TestServer.Until(() => cb.Received.Count(m => m.GetProperty("type").GetString() == "file_offer") == 200);
+    }
+
     /// <summary>More than 2 GB, which breaks 32-bit sizes, with the touchpad in use meanwhile.</summary>
     [Fact]
     public async Task A_huge_file_uses_little_memory_and_does_not_slow_down_input()

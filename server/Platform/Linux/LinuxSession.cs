@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
 
 namespace Wiremote.Platform;
@@ -32,6 +33,21 @@ internal static class LinuxSession
             string path = Path.Combine(RuntimeDir, name);
             return File.Exists(path) ? path : null;
         }
+    }
+
+    /// <summary>True when the compositor answers. Qt tools such as kscreen-doctor abort when it does not.</summary>
+    public static bool WaylandReady => WaylandSocket is { } path && Accepts(path);
+
+    /// <summary>A socket file can exist before anything listens on it, or be left over from an earlier session.</summary>
+    internal static bool Accepts(string path)
+    {
+        try
+        {
+            using var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+            socket.Connect(new UnixDomainSocketEndPoint(path));
+            return true;
+        }
+        catch (SocketException) { return false; }
     }
 
     public static bool IsAvailable => WaylandSocket != null || HasX11;

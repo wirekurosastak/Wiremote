@@ -21,7 +21,7 @@ internal sealed partial class LinuxDisplays : IDisplays
         {
             // Handlers ask several times in a row.
             if (Environment.TickCount64 - _fetchedAt < 500 || !LinuxSession.IsAvailable) return _cached;
-            var list = ParseKscreen(Tool.Run("kscreen-doctor", "-j"));
+            var list = LinuxSession.WaylandReady ? ParseKscreen(Tool.Run("kscreen-doctor", "-j")) : [];
             _kscreen = list.Count > 0;
             if (!_kscreen) list = ParseXrandr(Tool.Run("xrandr", "--query"));
             if (list.Count > 0)

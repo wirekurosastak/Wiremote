@@ -1,3 +1,4 @@
+using System.Net.Sockets;
 using Wiremote.Platform;
 
 namespace Wiremote.Tests;
@@ -12,6 +13,26 @@ public sealed class LinuxParsingTests
          {"name":"DP-1","connected":true,"enabled":true,"priority":2,"brightness":0.503,"size":{"height":1440,"width":2560},"scale":1.25,"pos":{"x":3317,"y":-294}},
          {"name":"DP-2","connected":false,"enabled":false,"priority":0}]}
         """;
+
+    [Fact]
+    public void Only_a_listening_socket_is_ready()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"wm-{Guid.NewGuid():N}");
+        Assert.False(LinuxSession.Accepts(path));
+        try
+        {
+            using (var server = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified))
+            {
+                server.Bind(new UnixDomainSocketEndPoint(path));
+                Assert.False(LinuxSession.Accepts(path));
+                server.Listen(1);
+                Assert.True(LinuxSession.Accepts(path));
+            }
+            File.WriteAllText(path, "");
+            Assert.False(LinuxSession.Accepts(path));
+        }
+        finally { File.Delete(path); }
+    }
 
     [Fact]
     public void Kscreen_monitors()

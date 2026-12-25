@@ -60,7 +60,7 @@ internal sealed class LinuxBrightness : IBrightness
             _backend = Backend.Kde;
         }
         else if (BusInt(["get-property", .. Gnome]) is >= 0) _backend = Backend.Gnome;
-        else if (LinuxSession.WaylandSocket != null && ParseKscreen(Tool.Run("kscreen-doctor", "-j"), null) is { } k)
+        else if (LinuxSession.WaylandReady && ParseKscreen(Tool.Run("kscreen-doctor", "-j"), null) is { } k)
         {
             _output = k.Output;
             _backend = Backend.Kscreen;
@@ -108,7 +108,7 @@ internal sealed class LinuxBrightness : IBrightness
             {
                 Backend.Kde => BusInt(["call", .. Kde, "brightness"]) is { } v ? (int)Math.Round(100.0 * v / _kdeMax) : null,
                 Backend.Gnome => BusInt(["get-property", .. Gnome]),
-                Backend.Kscreen => ParseKscreen(Tool.Run("kscreen-doctor", "-j"), _output)?.Percent,
+                Backend.Kscreen => LinuxSession.WaylandReady ? ParseKscreen(Tool.Run("kscreen-doctor", "-j"), _output)?.Percent : null,
                 Backend.Sysfs => ReadInt($"{_sysfs}/brightness") is { } cur && ReadInt($"{_sysfs}/max_brightness") is { } max and > 0 ? (int)Math.Round(100.0 * cur / max) : null,
                 _ => null,
             };

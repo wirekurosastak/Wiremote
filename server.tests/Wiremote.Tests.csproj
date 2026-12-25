@@ -5,7 +5,7 @@
     <RootNamespace>Wiremote.Tests</RootNamespace>
     <IsPackable>false</IsPackable>
     <!-- Test methods explain themselves by name; cancellation tokens add nothing to them. -->
-    <NoWarn>$(NoWarn);xUnit1051;CS1591</NoWarn>
+    <NoWarn>$(NoWarn);xUnit1051</NoWarn>
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />

@@ -6,6 +6,9 @@
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+    <!-- Needed for the check of unused usings; missing comments are fine. -->
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <WindowsTfm>net10.0-windows10.0.19041.0</WindowsTfm>
     <!-- The framework that runs on the machine doing the build. -->

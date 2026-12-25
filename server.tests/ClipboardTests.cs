@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Wiremote.Platform;
 
 namespace Wiremote.Tests;

@@ -12,12 +12,22 @@ public static class Log
     public static void Warn(string tag, string message) => Write(tag, message, ConsoleColor.Yellow);
     public static void Error(string tag, string message) => Write(tag, message, ConsoleColor.Red);
 
+    private static StreamWriter? _file;
+
+    /// <summary>Also writes to a file, for Windows, where the server has no visible console. Starts over at 1 MB.</summary>
+    public static void UseFile(string path)
+    {
+        bool full = File.Exists(path) && new FileInfo(path).Length > 1024 * 1024;
+        _file = new StreamWriter(AppPaths.CreatePrivateFile(path, full ? FileMode.Create : FileMode.Append)) { AutoFlush = true };
+    }
+
     private static void Write(string tag, string message, ConsoleColor color)
     {
         message = Clean(message);
         Written?.Invoke($"{tag} {message}");
         lock (Gate)
         {
+            _file?.WriteLine($"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {tag,-10}{message}");
             if (Console.IsOutputRedirected)
             {
                 Console.WriteLine($"{tag,-10}{message}");

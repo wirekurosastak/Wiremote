@@ -28,11 +28,12 @@ public static class Commands
 
         Options:
           --port <n>                   Port for serve (default 8765)
+          --log-file <file>            Also write the server's log to a file
           --config-dir <dir>           Use another settings folder
           --data-dir <dir>             Use another data folder
         """;
 
-    private sealed record Options(List<string> Args, AppPaths Paths, int? Port, string? To);
+    private sealed record Options(List<string> Args, AppPaths Paths, int? Port, string? To, string? LogFile);
 
     public static async Task<int> RunAsync(string[] args)
     {
@@ -59,7 +60,7 @@ public static class Commands
     private static Options? Parse(string[] args, out string? error)
     {
         error = null;
-        string? config = null, data = null, to = null;
+        string? config = null, data = null, to = null, log = null;
         int? port = null;
         var rest = new List<string>();
         for (int i = 0; i < args.Length; i++)
@@ -70,7 +71,7 @@ public static class Commands
                 rest.AddRange(args[(i + 1)..]);
                 break;
             }
-            if (a is not ("--port" or "--config-dir" or "--data-dir" or "--to"))
+            if (a is not ("--port" or "--config-dir" or "--data-dir" or "--to" or "--log-file"))
             {
                 if (a.StartsWith("--") && a is not ("--help" or "--version"))
                 {
@@ -98,15 +99,17 @@ public static class Commands
                 case "--config-dir": config = args[i]; break;
                 case "--data-dir": data = args[i]; break;
                 case "--to": to = args[i]; break;
+                case "--log-file": log = args[i]; break;
             }
         }
-        return new Options(rest, AppPaths.Resolve(config, data), port, to);
+        return new Options(rest, AppPaths.Resolve(config, data), port, to, log);
     }
 
     private static async Task<int> ServeAsync(Options o)
     {
         var config = ServerConfig.Load(o.Paths.ConfigFile);
         if (o.Port is { } p) config.Port = p;
+        if (o.LogFile != null) Log.UseFile(o.LogFile);
         return await RunServerAsync(config, o.Paths, NativePlatform.Create());
     }
 

@@ -1,0 +1,95 @@
+name: Release
+
+# Runs when a version tag such as v1.1.0 is pushed.
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: write
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+  DOTNET_NOLOGO: 1
+
+jobs:
+  test:
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-latest, framework: net10.0 }
+          - { os: windows-latest, framework: net10.0-windows10.0.19041.0 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet build Wiremote.slnx
+      - run: dotnet server.tests/bin/Debug/${{ matrix.framework }}/Wiremote.Tests.dll -noLogo -noColor
+
+  release:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - name: Check that the tag matches the version in both projects
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          grep -q "<Version>$version</Version>" Directory.Build.props
+          grep -q "^version: $version+" app/pubspec.yaml
+          grep -q "^## $version" CHANGELOG.md
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: ./.github/actions/flutter
+      - name: Test the app
+        run: |
+          dotnet build server.testhost
+          cd app && flutter analyze --fatal-infos --fatal-warnings && flutter test
+      - name: Unpack the signing key
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          for v in KEYSTORE STORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+              [ -n "${!v}" ] || { echo "::error::A signing secret is missing. See docs/NEEDS_ME.md."; exit 1; }
+          done
+          umask 077
+          printf '%s' "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/release.jks"
+          printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+              "$RUNNER_TEMP/release.jks" "$STORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > app/android/key.properties
+      - name: Build
+        run: |
+          ./build.sh web linux windows
+          (cd app && flutter build apk --release --split-per-abi)
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+              cp "app/build/app/outputs/flutter-apk/app-$abi-release.apk" "dist/Wiremote-android-$abi.apk"
+          done
+          tools/smoke-test.sh dist/Wiremote-linux-x64
+          cp install.sh install.ps1 dist/
+          (cd dist && sha256sum Wiremote-* > SHA256SUMS && cat SHA256SUMS)
+      - name: Check the APK signature
+        run: |
+          tool=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | tail -1)
+          for apk in dist/*.apk; do
+              ! "$tool" verify --print-certs "$apk" | grep -q "CN=Android Debug" || { echo "::error::Signed with the debug key"; exit 1; }
+          done
+      - name: Remove the signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.jks" app/android/key.properties
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          awk -v v="## ${GITHUB_REF_NAME#v}" 'index($0, v) == 1 { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "Wiremote ${GITHUB_REF_NAME#v}" --notes-file "$RUNNER_TEMP/notes.md" \
+              dist/Wiremote-* dist/install.sh dist/install.ps1 dist/SHA256SUMS

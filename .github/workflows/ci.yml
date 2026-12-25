@@ -29,6 +29,8 @@ jobs:
         run: dotnet build Wiremote.slnx
       - name: Test
         run: dotnet server.tests/bin/Debug/net10.0/Wiremote.Tests.dll -noLogo -noColor
+      - name: Test the installer
+        run: tools/test-install.sh
 
   server-windows:
     runs-on: windows-latest
@@ -94,3 +96,6 @@ jobs:
       - name: Check that the Windows program starts and serves the web UI
         shell: bash
         run: tools/smoke-test.sh dist/Wiremote-windows-x64.exe
+      - name: Install, start without a window, update and uninstall
+        shell: pwsh
+        run: tools/test-install.ps1

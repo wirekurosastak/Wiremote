@@ -1,23 +1,11 @@
-# Wiremote phone app
+# Wiremote app
 
-Flutter client for the Wiremote server in the repository root. See the root `README.md` for setup.
+The Flutter app for Android and the browser. See the [main README](../README.md) for setup, building and tests.
 
-## Layout
-
-- `lib/main.dart`: app entry, lifecycle (connect while visible), keep-screen-awake.
-- `lib/src/protocol.dart`: message models for the server's JSON protocol, address parsing.
-- `lib/src/client.dart`: WebSocket connection, auth, reconnect, offline button queue.
-- `lib/src/settings.dart`: saved preferences (PC address, token, theme, accent, ...).
-- `lib/src/theme.dart`: dark/light palettes, accent color, rainbow mode, border animation clock.
-- `lib/src/widgets.dart`: shared widgets (cards, buttons, slider, select, marquee).
-- `lib/src/input.dart`: touchpad gestures and keyboard diffing (plain Dart, unit-tested).
-- `lib/src/sections/`: the five cards (media, audio/display, controls, power, miscellaneous).
-- `lib/src/screens.dart`: home, first-run connect screen, token prompt, change-PC dialog.
-
-## Commands
-
-```sh
-flutter test                   # unit, client (against a fake server) and widget tests
-flutter build apk --release    # Android
-flutter run                    # on a connected phone
-```
+- `lib/main.dart`: startup and lifecycle: connect while visible, find a PC whose address changed.
+- `lib/src/client.dart`: the connection, the PC's state, requests, and what may be repeated after a reconnect.
+- `lib/src/pairing.dart`: the pairing link and the saved PCs.
+- `lib/src/clipboard_sync.dart`, `transfers.dart`: clipboard and files.
+- `lib/src/platform/`: what differs between phone and browser. `transport_io.dart` pins the certificate.
+- `lib/src/sections/`: the cards. `widgets.dart` and `theme.dart` hold the look.
+- `android/app/src/main/kotlin/`: share sheet, tile, background service, files, discovery.

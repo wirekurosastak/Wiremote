@@ -19,6 +19,7 @@ class MiscSection extends StatelessWidget {
         final speedEnabled =
             settings.borderVisibility == BorderVisibility.animated || rainbow;
         return SectionCard(
+          openWhenWide: false,
           header: const SectionTitle('Miscellaneous'),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -30,7 +31,7 @@ class MiscSection extends StatelessWidget {
                   spacing: 12,
                   children: [
                     Text(
-                      settings.host ?? '',
+                      settings.pc?.name ?? '',
                       textAlign: TextAlign.center,
                       style: const TextStyle(
                         fontSize: 15,
@@ -42,8 +43,10 @@ class MiscSection extends StatelessWidget {
                       fontSize: 14,
                       fontWeight: FontWeight.w600,
                       background: p.surface,
-                      onTap: () => showServerDialog(context),
-                      child: const Text('Change PC'),
+                      onTap: () => showPcDialog(context),
+                      child: Text(
+                        context.scope.native.isWeb ? 'Pairing' : 'Switch PC',
+                      ),
                     ),
                   ],
                 ),
@@ -56,7 +59,7 @@ class MiscSection extends StatelessWidget {
                   onChanged: (v) => settings.lightTheme = v,
                 ),
               ),
-              _MiscRow(
+              MiscRow(
                 label: 'Keep Screen Awake',
                 padding: const EdgeInsets.fromLTRB(4, 10, 4, 12),
                 background: Colors.transparent,
@@ -71,7 +74,7 @@ class MiscSection extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   spacing: 10,
                   children: [
-                    _MiscRow(
+                    MiscRow(
                       label: 'Visibility',
                       child: WmSelect<BorderVisibility>(
                         compact: true,
@@ -86,7 +89,7 @@ class MiscSection extends StatelessWidget {
                     ),
                     Opacity(
                       opacity: speedEnabled ? 1 : 0.35,
-                      child: _MiscRow(
+                      child: MiscRow(
                         label: 'Animation Speed',
                         child: WmSelect<BorderSpeed>(
                           compact: true,
@@ -111,7 +114,7 @@ class MiscSection extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   spacing: 10,
                   children: [
-                    _MiscRow(
+                    MiscRow(
                       label: 'Rainbow Accent',
                       child: WmToggle(
                         value: rainbow,
@@ -170,43 +173,6 @@ class MiscSection extends StatelessWidget {
           ),
         );
       },
-    );
-  }
-}
-
-class _MiscRow extends StatelessWidget {
-  const _MiscRow({
-    required this.label,
-    required this.child,
-    this.padding = const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-    this.background,
-  });
-
-  final String label;
-  final Widget child;
-  final EdgeInsets padding;
-  final Color? background;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.palette;
-    return Container(
-      padding: padding,
-      decoration: BoxDecoration(
-        color: background ?? p.surface2,
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              label,
-              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-            ),
-          ),
-          child,
-        ],
-      ),
     );
   }
 }

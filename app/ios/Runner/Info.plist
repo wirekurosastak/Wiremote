@@ -8,11 +8,8 @@
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Wiremote connects to your PC on the local network to control it.</string>
-	<key>NSAppTransportSecurity</key>
-	<dict>
-		<key>NSAllowsLocalNetworking</key>
-		<true/>
-	</dict>
+	<key>NSCameraUsageDescription</key>
+	<string>Wiremote uses the camera to scan the pairing code on your PC.</string>
 	<key>CFBundleDisplayName</key>
 	<string>Wiremote</string>
 	<key>CFBundleExecutable</key>

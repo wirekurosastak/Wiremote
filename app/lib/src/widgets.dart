@@ -136,6 +136,9 @@ class _CollapsibleState extends State<Collapsible>
   );
 }
 
+/// From this width on, the cards are laid out in several columns.
+const wideLayout = 820.0;
+
 /// A top-level card with a collapsible body and the accent spotlight border.
 class SectionCard extends StatefulWidget {
   const SectionCard({
@@ -143,18 +146,24 @@ class SectionCard extends StatefulWidget {
     required this.header,
     required this.child,
     this.initiallyOpen = false,
+    this.openWhenWide = true,
   });
 
   final Widget header;
   final Widget child;
   final bool initiallyOpen;
 
+  /// Also start open when there is room for several columns.
+  final bool openWhenWide;
+
   @override
   State<SectionCard> createState() => _SectionCardState();
 }
 
 class _SectionCardState extends State<SectionCard> {
-  late bool _open = widget.initiallyOpen;
+  late bool _open =
+      widget.initiallyOpen ||
+      (widget.openWhenWide && MediaQuery.sizeOf(context).width >= wideLayout);
 
   @override
   Widget build(BuildContext context) {
@@ -923,3 +932,202 @@ class _MarqueeState extends State<Marquee> with SingleTickerProviderStateMixin {
     );
   }
 }
+
+/// A label with a control on the right, optionally with a line of explanation.
+class MiscRow extends StatelessWidget {
+  const MiscRow({
+    super.key,
+    required this.label,
+    required this.child,
+    this.padding = const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+    this.background,
+    this.note,
+  });
+
+  final String label;
+  final Widget child;
+  final EdgeInsets padding;
+  final Color? background;
+  final String? note;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    return Container(
+      padding: padding,
+      decoration: BoxDecoration(
+        color: background ?? p.surface2,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 3,
+              children: [
+                Text(
+                  label,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                if (note != null)
+                  Text(
+                    note!,
+                    style: TextStyle(
+                      fontSize: 12,
+                      height: 1.35,
+                      color: p.secondary,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 12),
+          child,
+        ],
+      ),
+    );
+  }
+}
+
+/// A short message at the bottom of the screen.
+void showNotice(ScaffoldMessengerState messenger, String text) {
+  if (!messenger.mounted || text.isEmpty) return;
+  messenger
+    ..hideCurrentSnackBar()
+    ..showSnackBar(
+      SnackBar(
+        content: Text(text),
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 4),
+      ),
+    );
+}
+
+InputDecoration fieldDecoration(BuildContext context, String hint) {
+  final p = context.palette;
+  OutlineInputBorder border(Color c) => OutlineInputBorder(
+    borderRadius: BorderRadius.circular(12),
+    borderSide: BorderSide(color: c),
+  );
+  return InputDecoration(
+    hintText: hint,
+    hintStyle: TextStyle(color: p.secondary),
+    filled: true,
+    fillColor: p.surface2,
+    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+    enabledBorder: border(p.surface3),
+    focusedBorder: border(context.accent),
+  );
+}
+
+/// Rounded card used by the pairing screen, the dialogs and the overlay.
+class Panel extends StatelessWidget {
+  const Panel({super.key, required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 380),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(24, 28, 24, 24),
+        decoration: BoxDecoration(
+          color: p.surface,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: p.surface3),
+          boxShadow: [
+            BoxShadow(
+              color: Color(p.light ? 0x26000000 : 0x80000000),
+              blurRadius: 36,
+              offset: const Offset(0, 16),
+            ),
+          ],
+        ),
+        child: child,
+      ),
+    );
+  }
+}
+
+/// A dialog in the app's own look.
+Future<T?> showPanel<T>(
+  BuildContext context,
+  String title,
+  List<Widget> Function(BuildContext context) children,
+) => showDialog<T>(
+  context: context,
+  builder: (dialogContext) => Dialog(
+    backgroundColor: Colors.transparent,
+    elevation: 0,
+    insetPadding: const EdgeInsets.all(20),
+    child: Panel(
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 12,
+          children: [
+            Text(
+              title,
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700),
+            ),
+            const SizedBox.shrink(),
+            ...children(dialogContext),
+          ],
+        ),
+      ),
+    ),
+  ),
+);
+
+Widget panelButton(String label, VoidCallback onTap, {bool accent = false}) =>
+    WmButton(
+      accent: accent,
+      height: 48,
+      fontSize: 15,
+      fontWeight: FontWeight.w600,
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+      ),
+    );
+
+Future<bool> confirm(
+  BuildContext context,
+  String question,
+  String action,
+) async =>
+    await showPanel<bool>(
+      context,
+      question,
+      (context) => [
+        panelButton(action, () => Navigator.pop(context, true), accent: true),
+        panelButton('Cancel', () => Navigator.pop(context, false)),
+      ],
+    ) ??
+    false;
+
+/// Lets the user pick one of (value, label), or null.
+Future<String?> choose(
+  BuildContext context,
+  String title,
+  List<(String, String)> options,
+) => showPanel<String>(
+  context,
+  title,
+  (context) => [
+    for (final (value, label) in options)
+      panelButton(label, () => Navigator.pop(context, value)),
+    TextButton(
+      onPressed: () => Navigator.pop(context),
+      child: Text('Cancel', style: TextStyle(color: context.palette.secondary)),
+    ),
+  ],
+);

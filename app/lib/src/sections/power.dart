@@ -70,6 +70,7 @@ class _PowerSectionState extends State<PowerSection> {
         _syncCountdown(timer);
         final idle = timer == null;
         return SectionCard(
+          openWhenWide: false,
           header: Row(
             children: [
               const SectionTitle('Power'),

@@ -49,8 +49,15 @@ public static class FileNames
         {
             string target = Path.Combine(dir, i == 0 ? name : $"{stem} ({i}){ext}");
             if (Path.Exists(target)) continue;
-            // File.Move(overwrite: false) only checks first and then renames, so two files arriving together could
-            // replace each other. Creating the name is atomic: whoever creates it owns it.
+            if (OperatingSystem.IsWindows())
+            {
+                // Windows itself refuses to replace the target here, in one step.
+                try { File.Move(source, target, overwrite: false); }
+                catch (IOException) when (Path.Exists(target) && File.Exists(source)) { continue; }
+                return target;
+            }
+            // Elsewhere .NET only checks first and then renames, so two files arriving together could replace each
+            // other. Creating the name is atomic: whoever creates it owns it.
             try { AppPaths.CreatePrivateFile(target).Dispose(); }
             catch (IOException) when (Path.Exists(target)) { continue; }
             try

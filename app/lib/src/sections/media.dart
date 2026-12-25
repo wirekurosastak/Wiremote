@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
@@ -100,15 +101,50 @@ class _NowPlaying extends StatelessWidget {
   }
 }
 
-class _Art extends StatelessWidget {
+/// Loads the cover through the pinned connection, never with Image.network.
+class _Art extends StatefulWidget {
   const _Art(this.thumb);
   final String? thumb;
+
+  @override
+  State<_Art> createState() => _ArtState();
+}
+
+class _ArtState extends State<_Art> {
+  Uint8List? _bytes;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(_Art old) {
+    super.didUpdateWidget(old);
+    if (old.thumb != widget.thumb) _load();
+  }
+
+  Future<void> _load() async {
+    final path = widget.thumb;
+    if (path == null) {
+      setState(() => _bytes = null);
+      return;
+    }
+    Uint8List? bytes;
+    try {
+      bytes = await AppScope.read(context).client.fetch(path);
+    } catch (_) {
+      // No cover is fine; the note is shown instead.
+    }
+    if (mounted && path == widget.thumb) setState(() => _bytes = bytes);
+  }
 
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
     final placeholder = Icon(Icons.music_note, size: 30, color: context.accent);
-    final url = thumb == null ? null : context.scope.client.resolve(thumb!);
+    final bytes = _bytes;
     return ClipRRect(
       borderRadius: BorderRadius.circular(12),
       child: Container(
@@ -116,12 +152,13 @@ class _Art extends StatelessWidget {
         height: 64,
         color: p.surface2,
         alignment: Alignment.center,
-        child: url == null
+        child: bytes == null
             ? placeholder
-            : Image.network(
-                url.toString(),
+            : Image.memory(
+                bytes,
                 width: 64,
                 height: 64,
+                cacheWidth: 256,
                 fit: BoxFit.cover,
                 gaplessPlayback: true,
                 errorBuilder: (_, _, _) => placeholder,

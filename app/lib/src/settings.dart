@@ -1,5 +1,10 @@
+import 'dart:convert';
+import 'dart:math';
+
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'pairing.dart';
 
 typedef _Persist = Future<void> Function(String key, Object? value);
 
@@ -60,19 +65,79 @@ class Settings extends ChangeNotifier {
     notifyListeners();
   }
 
-  // Connection
-  String? get host => _get<String>('host');
-  String? get token => _get<String>('token');
+  // Connection. The tokens stay in the app's private storage; Android backups
+  // are turned off in the manifest.
+  List<SavedPc>? _pcs;
+  List<SavedPc> get pcs => _pcs ??= _readPcs();
 
-  void setServer(String host, String? token) {
-    _values['host'] = host;
-    _persist('host', host);
-    _values['token'] = token;
-    _persist('token', token);
-    notifyListeners();
+  List<SavedPc> _readPcs() {
+    try {
+      final list = jsonDecode(_get<String>('pcs') ?? '[]');
+      return List.unmodifiable(
+        (list as List).map(SavedPc.fromJson).whereType<SavedPc>(),
+      );
+    } catch (_) {
+      return const [];
+    }
   }
 
-  set token(String? v) => _set('token', v);
+  void _writePcs(List<SavedPc> pcs) {
+    _pcs = List.unmodifiable(pcs);
+    _set('pcs', jsonEncode([for (final p in pcs) p.toJson()]));
+  }
+
+  /// The PC in use, or null when none is paired.
+  SavedPc? get pc {
+    final current = _get<String>('currentPc');
+    return pcs.where((p) => p.fingerprint == current).firstOrNull ??
+        pcs.firstOrNull;
+  }
+
+  /// Adds a PC, or replaces the entry of the same PC, and switches to it.
+  void addPc(SavedPc pc) {
+    _values['currentPc'] = pc.fingerprint;
+    _persist('currentPc', pc.fingerprint);
+    _writePcs([...pcs.where((p) => p.fingerprint != pc.fingerprint), pc]);
+  }
+
+  void selectPc(SavedPc pc) => _set('currentPc', pc.fingerprint);
+
+  /// Changes the saved address or name of a known PC.
+  void updatePc(SavedPc pc) => _writePcs([
+    for (final p in pcs) p.fingerprint == pc.fingerprint ? pc : p,
+  ]);
+
+  void removePc(SavedPc pc) =>
+      _writePcs([...pcs.where((p) => p.fingerprint != pc.fingerprint)]);
+
+  /// Random id of this installation, so pairing again replaces the old entry.
+  String get installId {
+    final existing = _get<String>('installId');
+    if (existing != null) return existing;
+    final random = Random.secure();
+    final id = [
+      for (var i = 0; i < 16; i++)
+        random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ].join();
+    _set('installId', id);
+    return id;
+  }
+
+  // Clipboard. Both directions start turned off.
+  bool get clipboardToPc => _get<bool>('clipboardToPc') ?? false;
+  set clipboardToPc(bool v) => _set('clipboardToPc', v);
+
+  bool get clipboardFromPc => _get<bool>('clipboardFromPc') ?? false;
+  set clipboardFromPc(bool v) => _set('clipboardFromPc', v);
+
+  /// Stay connected in the background, with a notification (Android).
+  bool get stayConnected => _get<bool>('stayConnected') ?? false;
+  set stayConnected(bool v) => _set('stayConnected', v);
+
+  /// Hash of the clipboard text last exchanged with the PC. Kept, so opening
+  /// the app again does not send the same text twice.
+  String? get clipboardHash => _get<String>('clipboardHash');
+  set clipboardHash(String? v) => _set('clipboardHash', v);
 
   // Appearance
   bool get lightTheme => _get<bool>('lightTheme') ?? false;

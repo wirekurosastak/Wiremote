@@ -1,12 +1,19 @@
+import 'dart:async';
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'client.dart';
-import 'protocol.dart';
+import 'pairing.dart';
+import 'platform/native.dart';
+import 'platform/scanner.dart';
+import 'platform/transport.dart';
 import 'sections/audio_display.dart';
+import 'sections/clipboard.dart';
+import 'sections/commands.dart';
 import 'sections/controls.dart';
+import 'sections/files.dart';
 import 'sections/media.dart';
 import 'sections/misc.dart';
 import 'sections/power.dart';
@@ -16,8 +23,120 @@ import 'widgets.dart';
 SystemUiOverlayStyle _overlayStyle(Palette p) =>
     p.light ? SystemUiOverlayStyle.dark : SystemUiOverlayStyle.light;
 
-class HomeScreen extends StatelessWidget {
+class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  // Keys, so a card keeps its state when it moves to another column.
+  final _media = const MediaSection(key: GlobalObjectKey('media'));
+  final _audio = const AudioDisplaySection(key: GlobalObjectKey('audio'));
+  final _controls = const ControlsSection(key: GlobalObjectKey('controls'));
+  final _clipboard = const ClipboardSection(key: GlobalObjectKey('clipboard'));
+  final _commands = const CommandsSection(key: GlobalObjectKey('commands'));
+  final _files = const FilesSection(key: GlobalObjectKey('files'));
+  final _power = const PowerSection(key: GlobalObjectKey('power'));
+  final _misc = const MiscSection(key: GlobalObjectKey('misc'));
+
+  StreamSubscription<String>? _notices;
+
+  @override
+  void initState() {
+    super.initState();
+    final scope = AppScope.read(context);
+    _notices = scope.client.notices.stream.listen((text) {
+      if (mounted) showNotice(ScaffoldMessenger.of(context), text);
+    });
+    scope.native.onIncoming = _takeIncoming;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _takeIncoming());
+  }
+
+  @override
+  void dispose() {
+    _notices?.cancel();
+    super.dispose();
+  }
+
+  /// Something was shared to the app, or the Quick Settings tile was tapped.
+  Future<void> _takeIncoming() async {
+    final scope = AppScope.read(context);
+    final incoming = await scope.native.takeIncoming();
+    if (incoming == null || !mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    if (!await _waitOnline(scope.client)) {
+      showNotice(messenger, 'The PC is not connected, so nothing was sent.');
+      return;
+    }
+    if (!mounted) return;
+    try {
+      switch (incoming.action) {
+        case 'send_clipboard':
+          showNotice(messenger, await scope.clipboard.sendToPc());
+        case 'files':
+          await sendFiles(context, incoming.files);
+        case 'send_text':
+          await scope.clipboard.sendText(incoming.text!);
+          showNotice(messenger, 'Sent to the PC.');
+        case 'text':
+          await _shareText(scope, messenger, incoming.text!);
+      }
+    } catch (e) {
+      showNotice(messenger, '$e');
+    }
+  }
+
+  static Future<bool> _waitOnline(WiremoteClient client) async {
+    for (var i = 0; i < 50 && !client.isOnline; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    return client.isOnline;
+  }
+
+  Future<void> _shareText(
+    AppScope scope,
+    ScaffoldMessengerState messenger,
+    String text,
+  ) async {
+    final link = findLink(text);
+    var action = 'copy';
+    if (link != null) {
+      final choice = await choose(context, 'Shared link', const [
+        ('open', 'Open on the PC'),
+        ('copy', 'Copy to the PC clipboard'),
+      ]);
+      if (choice == null) return;
+      action = choice;
+    }
+    if (action == 'open') {
+      await scope.client.request('open_url', {'url': link});
+      showNotice(messenger, 'Opened on the PC.');
+    } else {
+      await scope.clipboard.sendText(text);
+      showNotice(messenger, 'Sent to the PC.');
+    }
+  }
+
+  List<List<Widget>> _columns(double width) {
+    if (width >= 1240) {
+      return [
+        [_media, _audio, _power],
+        [_controls],
+        [_clipboard, _commands, _files, _misc],
+      ];
+    }
+    if (width >= wideLayout) {
+      return [
+        [_media, _audio, _clipboard, _power, _misc],
+        [_controls, _commands, _files],
+      ];
+    }
+    return [
+      [_media, _audio, _controls, _clipboard, _commands, _files, _power, _misc],
+    ];
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -28,38 +147,64 @@ class HomeScreen extends StatelessWidget {
         body: Stack(
           children: [
             SafeArea(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(20, 24, 20, 60),
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 430),
-                    child: const Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      spacing: 20,
-                      children: [
-                        _Header(),
-                        MediaSection(),
-                        AudioDisplaySection(),
-                        ControlsSection(),
-                        PowerSection(),
-                        MiscSection(),
-                      ],
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final columns = _columns(constraints.maxWidth);
+                  return SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(20, 24, 20, 60),
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxWidth:
+                              columns.length * 430 + (columns.length - 1) * 20,
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          spacing: 20,
+                          children: [
+                            const _Header(),
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              spacing: 20,
+                              children: [
+                                for (final column in columns)
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      spacing: 20,
+                                      children: column,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
-                  ),
-                ),
+                  );
+                },
               ),
             ),
             ValueListenableBuilder(
-              valueListenable: scope.client.authError,
-              builder: (context, error, _) => error == null
+              valueListenable: scope.client.refusal,
+              builder: (context, refusal, _) => refusal == null
                   ? const SizedBox.shrink()
-                  : AuthOverlay(error: error),
+                  : RefusalOverlay(refusal, scope.client.refusalMessage),
             ),
           ],
         ),
       ),
     );
   }
+}
+
+/// The http(s) link in a shared text: browsers often add the page's title.
+String? findLink(String text) {
+  final links = RegExp(r'https?://\S+').allMatches(text).toList();
+  if (links.length != 1) return null;
+  final uri = Uri.tryParse(links.single.group(0)!);
+  return uri != null && uri.host.isNotEmpty ? uri.toString() : null;
 }
 
 class _Header extends StatelessWidget {
@@ -84,12 +229,19 @@ class _Header extends StatelessWidget {
             ),
           ),
           GestureDetector(
-            onTap: () => showServerDialog(context),
-            child: ValueListenableBuilder(
-              valueListenable: scope.client.status,
-              builder: (context, status, _) {
-                final online = status == ConnectionStatus.online;
+            onTap: () => showPcDialog(context),
+            child: ListenableBuilder(
+              listenable: Listenable.merge([
+                scope.client.status,
+                scope.settings,
+              ]),
+              builder: (context, _) {
+                final online = scope.client.isOnline;
+                final name = scope.settings.pcs.length > 1
+                    ? '${scope.settings.pc?.name}: '
+                    : '';
                 return Container(
+                  constraints: const BoxConstraints(maxWidth: 240),
                   padding: const EdgeInsets.symmetric(
                     horizontal: 12,
                     vertical: 6,
@@ -110,11 +262,15 @@ class _Header extends StatelessWidget {
                           color: online ? p.success : Palette.danger,
                         ),
                       ),
-                      Text(
-                        online ? 'Online' : 'Offline',
-                        style: const TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
+                      Flexible(
+                        child: Text(
+                          '$name${online ? 'Online' : 'Offline'}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       ),
                     ],
@@ -127,53 +283,6 @@ class _Header extends StatelessWidget {
       ),
     );
   }
-}
-
-/// Rounded card used by the connect screen, the dialog and the auth overlay.
-class _Panel extends StatelessWidget {
-  const _Panel({required this.child});
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.palette;
-    return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 380),
-      child: Container(
-        padding: const EdgeInsets.fromLTRB(24, 28, 24, 24),
-        decoration: BoxDecoration(
-          color: p.surface,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: p.surface3),
-          boxShadow: [
-            BoxShadow(
-              color: Color(p.light ? 0x26000000 : 0x80000000),
-              blurRadius: 36,
-              offset: const Offset(0, 16),
-            ),
-          ],
-        ),
-        child: child,
-      ),
-    );
-  }
-}
-
-InputDecoration _fieldDecoration(BuildContext context, String hint) {
-  final p = context.palette;
-  OutlineInputBorder border(Color c) => OutlineInputBorder(
-    borderRadius: BorderRadius.circular(12),
-    borderSide: BorderSide(color: c),
-  );
-  return InputDecoration(
-    hintText: hint,
-    hintStyle: TextStyle(color: p.secondary),
-    filled: true,
-    fillColor: p.surface2,
-    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-    enabledBorder: border(p.surface3),
-    focusedBorder: border(context.accent),
-  );
 }
 
 class _ErrorBox extends StatelessWidget {
@@ -195,130 +304,275 @@ class _ErrorBox extends StatelessWidget {
   );
 }
 
-/// PC address + token form. Pasting the link the PC prints fills both.
-class ServerForm extends StatefulWidget {
-  const ServerForm({super.key, this.onDone});
+/// Pairs with a scanned, pasted or typed link.
+class PairForm extends StatefulWidget {
+  const PairForm({super.key, this.onDone});
   final VoidCallback? onDone;
 
   @override
-  State<ServerForm> createState() => _ServerFormState();
+  State<PairForm> createState() => _PairFormState();
 }
 
-class _ServerFormState extends State<ServerForm> {
-  late final TextEditingController _address;
-  late final TextEditingController _token;
+class _PairFormState extends State<PairForm> {
+  final _link = TextEditingController();
   String? _error;
+  bool _busy = false;
 
   @override
   void initState() {
     super.initState();
-    final settings = AppScope.read(context).settings;
-    _address = TextEditingController(text: settings.host ?? '');
-    _token = TextEditingController(text: settings.token ?? '');
+    // A browser that was opened with the link pairs right away.
+    final opened = takePairingFragment();
+    if (opened != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _pair(opened));
+    }
   }
 
   @override
   void dispose() {
-    _address.dispose();
-    _token.dispose();
+    _link.dispose();
     super.dispose();
   }
 
-  void _onAddressChanged(String text) {
-    final parsed = ServerAddress.parse(text);
-    if (parsed?.token != null) {
-      _token.text = parsed!.token!;
-      _address.value = TextEditingValue(
-        text: parsed.host,
-        selection: TextSelection.collapsed(offset: parsed.host.length),
-      );
-    }
-    if (_error != null) setState(() => _error = null);
+  Future<void> _scan() async {
+    final link = await scanPairingCode(context);
+    if (link != null && mounted) await _pair(link);
   }
 
-  void _submit() {
-    final parsed = ServerAddress.parse(_address.text);
-    if (parsed == null) {
-      setState(() => _error = "Enter the link or the PC's IP address.");
+  Future<void> _pair(String text) async {
+    if (_busy) return;
+    final link = PairingLink.parse(text);
+    if (link == null) {
+      setState(
+        () => _error =
+            'This is not a complete pairing link. Run "wiremote pair" on the '
+            'PC to get one.',
+      );
       return;
     }
-    final token = _token.text.trim();
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
     final scope = AppScope.read(context);
-    scope.settings.setServer(
-      parsed.host,
-      parsed.token ?? (token.isEmpty ? null : token),
-    );
-    scope.client.reconnect();
-    widget.onDone?.call();
+    try {
+      final name = await scope.native.deviceName();
+      final pc = await scope.client.transport.pair(
+        link,
+        deviceName: name.length > 60 ? name.substring(0, 60) : name,
+        installId: scope.settings.installId,
+      );
+      scope.settings.addPc(pc);
+      scope.client.reconnect();
+      widget.onDone?.call();
+    } catch (e) {
+      if (!mounted) return;
+      setState(
+        () => _error = e is ServerException || e is CertificateMismatch
+            ? '$e'
+            : 'The PC did not answer. Are both on the same network?',
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   @override
-  Widget build(BuildContext context) => Column(
-    mainAxisSize: MainAxisSize.min,
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    spacing: 12,
-    children: [
-      TextField(
-        controller: _address,
-        keyboardType: TextInputType.url,
-        autocorrect: false,
-        textInputAction: TextInputAction.next,
-        decoration: _fieldDecoration(context, 'Link or PC address'),
-        onChanged: _onAddressChanged,
-      ),
-      TextField(
-        controller: _token,
-        obscureText: true,
-        autocorrect: false,
-        enableSuggestions: false,
-        textAlign: TextAlign.center,
-        decoration: _fieldDecoration(context, 'Token'),
-        onSubmitted: (_) => _submit(),
-      ),
-      WmButton(
-        accent: true,
-        height: 48,
-        fontSize: 16,
-        fontWeight: FontWeight.w600,
-        onTap: _submit,
-        child: const Text('Connect'),
-      ),
-      if (_error != null) _ErrorBox(_error!),
-    ],
+  Widget build(BuildContext context) {
+    final native = context.scope.native;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 12,
+      children: [
+        if (native.canScan)
+          panelButton('Scan QR code', _busy ? () {} : _scan, accent: true),
+        TextField(
+          controller: _link,
+          keyboardType: TextInputType.url,
+          autocorrect: false,
+          enableSuggestions: false,
+          decoration: fieldDecoration(
+            context,
+            native.canScan ? 'Or paste the link' : 'Paste the link',
+          ),
+          onChanged: (_) {
+            if (_error != null) setState(() => _error = null);
+          },
+          onSubmitted: _pair,
+        ),
+        panelButton(
+          _busy ? 'Pairing…' : 'Pair',
+          () => _pair(_link.text),
+          accent: !native.canScan,
+        ),
+        if (_error != null) _ErrorBox(_error!),
+      ],
+    );
+  }
+}
+
+/// The saved PCs, the ones found nearby, and pairing with a new one.
+Future<void> showPcDialog(BuildContext context) {
+  final web = AppScope.read(context).native.isWeb;
+  return showPanel<void>(
+    context,
+    web ? 'Pairing' : 'Your PCs',
+    (context) => [web ? const _WebPairing() : const _PcList()],
   );
 }
 
-Future<void> showServerDialog(BuildContext context) => showDialog<void>(
-  context: context,
-  builder: (dialogContext) => Dialog(
-    backgroundColor: Colors.transparent,
-    elevation: 0,
-    insetPadding: const EdgeInsets.all(20),
-    child: _Panel(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const Text(
-            'Change PC',
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 21, fontWeight: FontWeight.w700),
-          ),
-          const SizedBox(height: 20),
-          ServerForm(onDone: () => Navigator.of(dialogContext).pop()),
-        ],
-      ),
-    ),
-  ),
-);
+class _WebPairing extends StatelessWidget {
+  const _WebPairing();
 
-/// First run: no PC saved yet.
-class ConnectScreen extends StatelessWidget {
-  const ConnectScreen({super.key});
+  @override
+  Widget build(BuildContext context) {
+    final scope = context.scope;
+    final pc = scope.settings.pc;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 12,
+      children: [
+        Text(
+          pc == null
+              ? 'This browser is not paired.'
+              : 'This browser is paired with ${pc.name}.',
+          textAlign: TextAlign.center,
+        ),
+        if (pc != null)
+          panelButton('Forget this PC', () {
+            scope.settings.removePc(pc);
+            scope.client.reconnect();
+            Navigator.pop(context);
+          }),
+      ],
+    );
+  }
+}
+
+class _PcList extends StatefulWidget {
+  const _PcList();
+
+  @override
+  State<_PcList> createState() => _PcListState();
+}
+
+class _PcListState extends State<_PcList> {
+  bool _adding = false;
+
+  Future<void> _wake(SavedPc pc) async {
+    final native = AppScope.read(context).native;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await native.wake(pc);
+      showNotice(messenger, 'Wake signal sent to ${pc.name}.');
+    } catch (_) {
+      showNotice(messenger, 'The wake signal could not be sent.');
+    }
+  }
+
+  Future<void> _remove(SavedPc pc) async {
+    final scope = AppScope.read(context);
+    final navigator = Navigator.of(context);
+    if (!await confirm(context, 'Remove ${pc.name}?', 'Remove')) return;
+    final current = scope.settings.pc?.fingerprint == pc.fingerprint;
+    if (scope.settings.pcs.length == 1) navigator.pop();
+    scope.settings.removePc(pc);
+    if (current) scope.client.reconnect();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scope = context.scope;
+    final p = scope.palette;
+    return ListenableBuilder(
+      listenable: Listenable.merge([scope.settings, scope.client.status]),
+      builder: (context, _) {
+        final current = scope.settings.pc?.fingerprint;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 10,
+          children: [
+            for (final pc in scope.settings.pcs)
+              Row(
+                children: [
+                  Expanded(
+                    child: DeviceButton(
+                      label: pc.name,
+                      active: pc.fingerprint == current,
+                      onTap: () {
+                        if (pc.fingerprint != current) {
+                          scope.settings.selectPc(pc);
+                          scope.client.reconnect();
+                        }
+                        Navigator.pop(context);
+                      },
+                    ),
+                  ),
+                  if (pc.macs.isNotEmpty &&
+                      !(pc.fingerprint == current && scope.client.isOnline))
+                    IconButton(
+                      tooltip: 'Wake',
+                      icon: const Icon(Icons.power_settings_new, size: 20),
+                      onPressed: () => _wake(pc),
+                    ),
+                  IconButton(
+                    tooltip: 'Remove',
+                    icon: Icon(
+                      Icons.delete_outline,
+                      size: 20,
+                      color: p.secondary,
+                    ),
+                    onPressed: () => _remove(pc),
+                  ),
+                ],
+              ),
+            if (_adding)
+              PairForm(onDone: () => Navigator.of(context).pop())
+            else
+              panelButton('Add a PC', () => setState(() => _adding = true)),
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// First run: no PC paired yet.
+class PairScreen extends StatefulWidget {
+  const PairScreen({super.key});
+
+  @override
+  State<PairScreen> createState() => _PairScreenState();
+}
+
+class _PairScreenState extends State<PairScreen> {
+  final List<FoundPc> _found = [];
+  Native? _native;
+
+  @override
+  void initState() {
+    super.initState();
+    final native = AppScope.read(context).native;
+    if (!native.canDiscover) return;
+    _native = native;
+    native.onFound = (pc) {
+      if (!mounted || _found.any((f) => f.id == pc.id)) return;
+      setState(() => _found.add(pc));
+    };
+    native.startDiscovery().ignore();
+  }
+
+  @override
+  void dispose() {
+    _native?.stopDiscovery().ignore();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
+    final style = TextStyle(fontSize: 14, height: 1.45, color: p.secondary);
     return AnnotatedRegion(
       value: _overlayStyle(p),
       child: Scaffold(
@@ -326,7 +580,7 @@ class ConnectScreen extends StatelessWidget {
           child: Center(
             child: SingleChildScrollView(
               padding: const EdgeInsets.all(20),
-              child: _Panel(
+              child: Panel(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -342,18 +596,24 @@ class ConnectScreen extends StatelessWidget {
                     ),
                     const SizedBox(height: 10),
                     Text(
-                      'Start Wiremote on your PC. It prints a link like '
-                      'http://192.168.1.50:8765/?token=… — paste it here, '
-                      "or type the PC's address and token.",
+                      context.scope.native.canScan
+                          ? 'Run "wiremote pair" on your PC and scan the code '
+                                'it shows.'
+                          : 'Run "wiremote pair" on your PC and open or paste '
+                                'the link it shows.',
                       textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 14,
-                        height: 1.45,
-                        color: p.secondary,
-                      ),
+                      style: style,
                     ),
+                    if (_found.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      Text(
+                        'Found nearby: ${_found.map((f) => f.name).join(', ')}',
+                        textAlign: TextAlign.center,
+                        style: style,
+                      ),
+                    ],
                     const SizedBox(height: 20),
-                    const ServerForm(),
+                    const PairForm(),
                   ],
                 ),
               ),
@@ -365,40 +625,24 @@ class ConnectScreen extends StatelessWidget {
   }
 }
 
-/// Shown when the PC rejects the saved token.
-class AuthOverlay extends StatefulWidget {
-  const AuthOverlay({super.key, required this.error});
-  final String error;
-
-  @override
-  State<AuthOverlay> createState() => _AuthOverlayState();
-}
-
-class _AuthOverlayState extends State<AuthOverlay> {
-  final _token = TextEditingController();
-
-  @override
-  void dispose() {
-    _token.dispose();
-    super.dispose();
-  }
-
-  void _submit() {
-    final value = _token.text.trim();
-    if (value.isEmpty) return;
-    final scope = AppScope.read(context);
-    final link = value.contains('token=') ? ServerAddress.parse(value) : null;
-    if (link?.token != null) {
-      scope.settings.setServer(link!.host, link.token);
-    } else {
-      scope.settings.token = value;
-    }
-    scope.client.reconnect();
-  }
+/// Covers the screen when the PC, or the app itself, refused to connect.
+class RefusalOverlay extends StatelessWidget {
+  const RefusalOverlay(this.refusal, this.message, {super.key});
+  final Refusal refusal;
+  final String message;
 
   @override
   Widget build(BuildContext context) {
-    final p = context.palette;
+    final scope = context.scope;
+    final p = scope.palette;
+    final (icon, title) = switch (refusal) {
+      Refusal.unauthorized => (Icons.lock_outline, 'Not paired'),
+      Refusal.updateNeeded => (Icons.system_update, 'Update needed'),
+      Refusal.replaced => (Icons.devices, 'Open somewhere else'),
+      Refusal.certificate => (Icons.gpp_bad_outlined, 'Unknown PC'),
+    };
+    final pairAgain =
+        refusal == Refusal.unauthorized || refusal == Refusal.certificate;
     return Positioned.fill(
       child: BackdropFilter(
         filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
@@ -408,25 +652,23 @@ class _AuthOverlayState extends State<AuthOverlay> {
             child: Center(
               child: SingleChildScrollView(
                 padding: const EdgeInsets.all(20),
-                child: _Panel(
+                child: Panel(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
+                    spacing: 12,
                     children: [
-                      Icon(Icons.lock_outline, size: 40, color: context.accent),
-                      const SizedBox(height: 12),
-                      const Text(
-                        'Wiremote Auth',
+                      Icon(icon, size: 40, color: context.accent),
+                      Text(
+                        title,
                         textAlign: TextAlign.center,
-                        style: TextStyle(
+                        style: const TextStyle(
                           fontSize: 21,
                           fontWeight: FontWeight.w700,
                         ),
                       ),
-                      const SizedBox(height: 10),
                       Text(
-                        'To prevent hijacking, enter the auth token shown in the PC console, '
-                        'or paste the link that contains it.',
+                        message,
                         textAlign: TextAlign.center,
                         style: TextStyle(
                           fontSize: 14,
@@ -434,36 +676,14 @@ class _AuthOverlayState extends State<AuthOverlay> {
                           color: p.secondary,
                         ),
                       ),
-                      const SizedBox(height: 20),
-                      TextField(
-                        controller: _token,
-                        obscureText: true,
-                        autocorrect: false,
-                        enableSuggestions: false,
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(letterSpacing: 1),
-                        decoration: _fieldDecoration(context, 'Enter Token'),
-                        onSubmitted: (_) => _submit(),
+                      if (pairAgain) const PairForm(),
+                      panelButton(
+                        'Try again',
+                        scope.client.reconnect,
+                        accent: !pairAgain,
                       ),
-                      const SizedBox(height: 12),
-                      WmButton(
-                        accent: true,
-                        height: 48,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                        onTap: _submit,
-                        child: const Text('Authorize'),
-                      ),
-                      const SizedBox(height: 14),
-                      _ErrorBox(widget.error),
-                      const SizedBox(height: 6),
-                      TextButton(
-                        onPressed: () => showServerDialog(context),
-                        child: Text(
-                          'Change PC',
-                          style: TextStyle(color: p.secondary),
-                        ),
-                      ),
+                      if (!scope.native.isWeb)
+                        panelButton('Your PCs', () => showPcDialog(context)),
                     ],
                   ),
                 ),

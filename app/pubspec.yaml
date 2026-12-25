@@ -1,16 +1,19 @@
 name: wiremote
 description: "Wiremote: phone remote for your PC"
 publish_to: 'none'
-version: 1.0.0+1
+version: 1.1.0+2
 
 environment:
   sdk: ^3.13.5
 
 dependencies:
+  crypto: ^3.0.8
   flutter:
     sdk: flutter
+  mobile_scanner: ^7.5.1
   shared_preferences: ^2.5.6
   wakelock_plus: ^1.8.2
+  web: ^1.1.2
 
 dev_dependencies:
   flutter_test:
@@ -19,3 +22,18 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - fonts/Roboto_LICENSE.txt
+    - fonts/LiberationMono_LICENSE.txt
+  # Bundled, because the web UI must work without internet access.
+  fonts:
+    - family: Roboto
+      fonts:
+        - asset: fonts/Roboto-Regular.ttf
+        - asset: fonts/Roboto-Medium.ttf
+          weight: 500
+        - asset: fonts/Roboto-Bold.ttf
+          weight: 700
+    - family: LiberationMono
+      fonts:
+        - asset: fonts/LiberationMono-Regular.ttf

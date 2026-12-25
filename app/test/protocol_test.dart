@@ -1,43 +1,92 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:wiremote/src/pairing.dart';
+import 'package:wiremote/src/platform/native_io.dart';
 import 'package:wiremote/src/protocol.dart';
+import 'package:wiremote/src/screens.dart';
 
 Map<String, Object?> j(String s) =>
     (jsonDecode(s) as Map).cast<String, Object?>();
 
 void main() {
-  group('ServerAddress.parse', () {
-    test('full link printed by the server', () {
-      final a = ServerAddress.parse(
-        'http://192.168.1.50:8765/?token=a8b3c4d5e6f70812',
+  group('PairingLink', () {
+    const secret = 'K7QF-2MXD-0123-4567-89AB-CDEF-GHJK';
+
+    test('the link the PC shows', () {
+      final l = PairingLink.parse('https://192.168.1.50:8765/#$secret')!;
+      expect((l.host, l.port), ('192.168.1.50', 8765));
+      expect(l.code, 'K7QF2MXD');
+      expect(l.shortFingerprint, '0123456789ABCDEFGHJK');
+    });
+
+    test('typed by hand: lower case, spaces, O for 0, no https', () {
+      final l = PairingLink.parse(
+        ' 192.168.1.50:8765/#k7qf2mxdOl234567%2089abcdefghjk ',
       )!;
-      expect(a.host, '192.168.1.50');
-      expect(a.token, 'a8b3c4d5e6f70812');
-    });
-
-    test('bare host, host with port, hostname', () {
-      expect(ServerAddress.parse('  10.0.0.7 ')!.host, '10.0.0.7');
-      expect(ServerAddress.parse('10.0.0.7:8765')!.host, '10.0.0.7');
-      expect(ServerAddress.parse('10.0.0.7')!.token, isNull);
-      expect(ServerAddress.parse('mypc.local')!.host, 'mypc.local');
-    });
-
-    test('rejects empty and garbage', () {
-      expect(ServerAddress.parse(''), isNull);
-      expect(ServerAddress.parse('   '), isNull);
-      expect(ServerAddress.parse('http://'), isNull);
-      expect(ServerAddress.parse('my pc'), isNull);
-    });
-
-    test('URIs built from a host', () {
-      expect(webSocketUri('192.168.1.50').toString(), 'ws://192.168.1.50:8766');
-      expect(webSocketUri('fe80::1').toString(), 'ws://[fe80::1]:8766');
+      expect(l.code, 'K7QF2MXD');
       expect(
-        httpUri('192.168.1.50', '/thumbnail?ts=42').toString(),
-        'http://192.168.1.50:8765/thumbnail?ts=42',
+        l.shortFingerprint,
+        '01234567'
+        '89ABCDEFGHJK',
       );
     });
+
+    test('rejects everything else', () {
+      for (final bad in [
+        '',
+        'https://192.168.1.50:8765/',
+        'https://192.168.1.50:8765/#$secret-X',
+        'https://192.168.1.50:8765/#K7QF2MXD',
+        'http://192.168.1.50:8765/#$secret',
+        'https://192.168.1.50:8765/#${secret.replaceAll('K', 'U')}',
+        'https:///#$secret',
+        'http://192.168.1.50:8765/?token=abc',
+        'my pc',
+        '%',
+      ]) {
+        expect(PairingLink.parse(bad), isNull, reason: bad);
+      }
+    });
+
+    test('fingerprint matching uses the first 100 bits, like the server', () {
+      final hash = Uint8List.fromList([
+        255,
+        0,
+        255,
+        for (var i = 0; i < 29; i++) 0,
+      ]);
+      expect(base32(hash, 8), 'ZW0FY000');
+      final link = PairingLink('h', 1, 'c', base32(hash, 20));
+      expect(link.matches(hash), isTrue);
+      expect(link.matches(Uint8List.fromList(hash)..[31] = 1), isTrue);
+      expect(link.matches(Uint8List.fromList(hash)..[12] = 0x10), isFalse);
+    });
+  });
+
+  test('magic packet', () {
+    final p = magicPacket('30:56:0f:33:84:92')!;
+    expect(p, hasLength(102));
+    expect(p.sublist(0, 6), everyElement(255));
+    expect(p.sublist(96), [0x30, 0x56, 0x0f, 0x33, 0x84, 0x92]);
+    for (final bad in ['', '30:56', '30:56:0f:33:84:zz', '1:2:3:4:5:6:7']) {
+      expect(magicPacket(bad), isNull);
+    }
+  });
+
+  test('links in shared text', () {
+    expect(findLink('https://example.com/a?b=c'), 'https://example.com/a?b=c');
+    expect(findLink('A title\nhttp://example.com'), 'http://example.com');
+    expect(findLink('https://a.com https://b.com'), isNull);
+    expect(findLink('javascript:alert(1)'), isNull);
+    expect(findLink('just text'), isNull);
+  });
+
+  test('sizes', () {
+    expect([0, 999, 1000, 15400000, 2147483648].map(formatBytes), [
+      '0 B', '999 B', '1.0 kB', '15 MB', '2.1 GB', //
+    ]);
   });
 
   // Payloads below are copied from what the C# services serialize.
@@ -94,12 +143,12 @@ void main() {
       final np = NowPlaying.fromJson(
         j(
           '{"type":"nowplaying","playing":true,"title":"Song",'
-          '"artist":"Band","status":"paused","thumb":"/thumbnail?ts=1"}',
+          '"artist":"Band","status":"paused","thumb":"/api/thumbnail?v=1"}',
         ),
       );
       expect(np.active, isTrue);
       expect(np.isPlaying, isFalse);
-      expect(np.thumb, '/thumbnail?ts=1');
+      expect(np.thumb, '/api/thumbnail?v=1');
       expect(
         NowPlaying.fromJson(j('{"type":"nowplaying","playing":false}')).active,
         isFalse,
@@ -110,6 +159,30 @@ void main() {
         ).thumb,
         isNull,
       );
+    });
+
+    test('welcome', () {
+      final f = PcFeatures.fromJson(
+        j(
+          '{"type":"welcome","features":{"clipboard":{"watchProblem":"No.","maxBytes":5},'
+          '"commands":{"shell":true},"files":{"maxBytes":9,"devices":[{"id":"a","name":"Tab"}]}}}',
+        ),
+      );
+      expect(f.clipboardProblem, isNull);
+      expect(f.watchProblem, 'No.');
+      expect(f.shellAllowed, isTrue);
+      expect(f.otherDevices, [('a', 'Tab')]);
+      // An odd answer must not crash the app.
+      expect(PcFeatures.fromJson(j('{"features":[]}')).shellAllowed, isFalse);
+    });
+
+    test('long command output keeps its end', () {
+      var run = CommandRun.fromJson(j('{"run":"1","name":"x"}'));
+      for (var i = 0; i < 100; i++) {
+        run = run.withOutput('$i ${'x' * 1000}\n');
+      }
+      expect(run.output.length, CommandRun.maxOutput);
+      expect(run.output, contains('99 xxx'));
     });
 
     test('power timer', () {

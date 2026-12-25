@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../input.dart';
+import '../keys.dart';
 import '../theme.dart';
 import '../widgets.dart';
 
@@ -52,21 +53,54 @@ class _ControlsSectionState extends State<ControlsSection> {
     }
   }
 
+  /// Modifiers switched on with the buttons. They apply to the next key only.
+  final _mods = <String>{};
+
+  void _key(String key) {
+    _send('key_press', {
+      'key': key,
+      if (_mods.isNotEmpty) 'mods': [..._mods],
+    });
+    if (_mods.isNotEmpty) setState(_mods.clear);
+  }
+
+  /// A real keyboard, e.g. in a browser on a computer.
+  KeyEventResult _onHardwareKey(FocusNode _, KeyEvent event) {
+    if (event is KeyUpEvent) return KeyEventResult.ignored;
+    final press = hardwareKey(event.logicalKey, HardwareKeyboard.instance);
+    if (press == null) return KeyEventResult.ignored;
+    _send('key_press', {
+      'key': press.key,
+      if (press.mods.isNotEmpty || _mods.isNotEmpty)
+        'mods': {...press.mods, ..._mods}.toList(),
+    });
+    if (_mods.isNotEmpty) setState(_mods.clear);
+    return KeyEventResult.handled;
+  }
+
   void _onTyped(String text) {
     final edit = diffKeyboardText(keyboardSentinel, text);
     for (var i = 0; i < edit.backspaces; i++) {
-      _send('key_press', {'key': 'backspace'});
+      _key('backspace');
+    }
+    // With a modifier on, a typed letter is a shortcut, not text.
+    if (_mods.isNotEmpty && isShortcutKey(edit.inserted)) {
+      _key(edit.inserted.toLowerCase());
+      _resetField();
+      return;
     }
     final lines = edit.inserted.split('\n');
     for (var i = 0; i < lines.length; i++) {
-      if (i > 0) _send('key_press', {'key': 'enter'});
+      if (i > 0) _key('enter');
       if (lines[i].isNotEmpty) _send('type_text', {'text': lines[i]});
     }
-    _kb.value = const TextEditingValue(
-      text: keyboardSentinel,
-      selection: TextSelection.collapsed(offset: keyboardSentinel.length),
-    );
+    _resetField();
   }
+
+  void _resetField() => _kb.value = const TextEditingValue(
+    text: keyboardSentinel,
+    selection: TextSelection.collapsed(offset: keyboardSentinel.length),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -124,6 +158,18 @@ class _ControlsSectionState extends State<ControlsSection> {
               Positioned(left: 0, top: 0, child: _hiddenField()),
             ],
           ),
+          const SizedBox(height: 12),
+          SubSection(
+            title: 'Keys',
+            margin: EdgeInsets.zero,
+            child: _KeyPad(
+              mods: _mods,
+              onMod: (m) => setState(
+                () => _mods.contains(m) ? _mods.remove(m) : _mods.add(m),
+              ),
+              onKey: _key,
+            ),
+          ),
         ],
       ),
     );
@@ -133,6 +179,8 @@ class _ControlsSectionState extends State<ControlsSection> {
   Widget _hiddenField() => IgnorePointer(
     child: Opacity(
       opacity: 0,
+      // With a screen reader, browsers type only into fields it can see.
+      alwaysIncludeSemantics: true,
       child: SizedBox(
         width: 1,
         height: 1,
@@ -140,21 +188,25 @@ class _ControlsSectionState extends State<ControlsSection> {
           alignment: Alignment.topLeft,
           maxWidth: 200,
           maxHeight: 60,
-          child: TextField(
-            controller: _kb,
-            focusNode: _kbFocus,
-            autocorrect: false,
-            enableSuggestions: false,
-            enableIMEPersonalizedLearning: false,
-            showCursor: false,
-            keyboardType: TextInputType.text,
-            textInputAction: TextInputAction.send,
-            decoration: const InputDecoration.collapsed(hintText: ''),
-            onChanged: _onTyped,
-            // Enter key: send it and keep the keyboard open.
-            onEditingComplete: () => _send('key_press', {'key': 'enter'}),
-            // Keep focus while using the touchpad alongside the keyboard.
-            onTapOutside: (_) {},
+          child: Focus(
+            canRequestFocus: false,
+            onKeyEvent: _onHardwareKey,
+            child: TextField(
+              controller: _kb,
+              focusNode: _kbFocus,
+              autocorrect: false,
+              enableSuggestions: false,
+              enableIMEPersonalizedLearning: false,
+              showCursor: false,
+              keyboardType: TextInputType.text,
+              textInputAction: TextInputAction.send,
+              decoration: const InputDecoration.collapsed(hintText: ''),
+              onChanged: _onTyped,
+              // Enter key: send it and keep the keyboard open.
+              onEditingComplete: () => _key('enter'),
+              // Keep focus while using the touchpad alongside the keyboard.
+              onTapOutside: (_) {},
+            ),
           ),
         ),
       ),
@@ -182,6 +234,14 @@ class _ControlsSectionState extends State<ControlsSection> {
                 onPointerMove: (e) => _pad.move(e.pointer, e.localPosition),
                 onPointerUp: (e) => _pad.up(e.pointer, now()),
                 onPointerCancel: (e) => _pad.cancel(e.pointer, now()),
+                // A real mouse wheel, e.g. in a browser on a computer.
+                onPointerSignal: (e) {
+                  if (e is! PointerScrollEvent) return;
+                  GestureBinding.instance.pointerSignalResolver.register(
+                    e,
+                    (_) => _send('mouse_scroll', {'dy': -e.scrollDelta.dy}),
+                  );
+                },
                 child: Center(
                   child: Text(
                     'TOUCHPAD',
@@ -232,6 +292,90 @@ class _ControlsSectionState extends State<ControlsSection> {
     if (!_leftHeld) return;
     _leftHeld = false;
     _send('mouse_up', {'button': 'left'});
+  }
+}
+
+/// The keys a phone keyboard does not have.
+class _KeyPad extends StatelessWidget {
+  const _KeyPad({required this.mods, required this.onMod, required this.onKey});
+
+  final Set<String> mods;
+  final ValueChanged<String> onMod;
+  final ValueChanged<String> onKey;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    Widget button(
+      Widget label,
+      VoidCallback onTap, {
+      bool on = false,
+      double size = 14,
+    }) => Expanded(
+      child: WmButton(
+        height: 42,
+        fontSize: size,
+        accent: on,
+        background: p.surface,
+        onTap: onTap,
+        child: label,
+      ),
+    );
+    Widget key(String label, String name, {double size = 13}) => button(
+      Text(label, maxLines: 1, semanticsLabel: name),
+      () => onKey(name),
+      size: size,
+    );
+    Widget icon(IconData i, String name) =>
+        button(Icon(i, size: 20, semanticLabel: name), () => onKey(name));
+    Widget row(List<Widget> children) => Row(spacing: 6, children: children);
+
+    return Column(
+      spacing: 6,
+      children: [
+        row([
+          for (final (label, name) in const [
+            ('Ctrl', 'ctrl'),
+            ('Alt', 'alt'),
+            ('Shift', 'shift'),
+            ('Super', 'super'),
+          ])
+            button(
+              Text(label, maxLines: 1),
+              () => onMod(name),
+              on: mods.contains(name),
+            ),
+        ]),
+        row([
+          key('Esc', 'escape'),
+          key('Tab', 'tab'),
+          key('Enter', 'enter'),
+          key('Space', 'space'),
+        ]),
+        row([
+          key('Ins', 'insert'),
+          key('Home', 'home'),
+          icon(Icons.keyboard_arrow_up, 'up'),
+          key('PgUp', 'page_up'),
+        ]),
+        row([
+          key('Del', 'delete'),
+          icon(Icons.keyboard_arrow_left, 'left'),
+          icon(Icons.keyboard_arrow_down, 'down'),
+          icon(Icons.keyboard_arrow_right, 'right'),
+        ]),
+        row([
+          icon(Icons.backspace_outlined, 'backspace'),
+          key('End', 'end'),
+          key('Win', 'super'),
+          key('PgDn', 'page_down'),
+        ]),
+        for (final start in const [1, 7])
+          row([
+            for (var i = start; i < start + 6; i++) key('F$i', 'f$i', size: 12),
+          ]),
+      ],
+    );
   }
 }
 

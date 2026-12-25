@@ -1,0 +1,12 @@
+name: Flutter
+description: Installs the Flutter version this project is built with, straight from the Flutter repository.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        git clone --quiet --depth 1 --branch 3.47.6 https://github.com/flutter/flutter "$RUNNER_TEMP/flutter"
+        echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+    - shell: bash
+      working-directory: app
+      run: flutter pub get --enforce-lockfile

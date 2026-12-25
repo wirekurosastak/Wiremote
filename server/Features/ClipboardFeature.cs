@@ -56,6 +56,12 @@ public sealed class ClipboardFeature : Feature
         try
         {
             var watchers = _hub.All.Where(c => c.WatchesClipboard).ToList();
+            if (watchers.Count == 0)
+            {
+                // Nobody wants it, so do not even look at it.
+                _currentHash = null;
+                return;
+            }
             var content = await _clipboard.ReadTextAsync(_config.ClipboardMaxBytes, _stopping);
             if (content.Kind != ClipboardKind.Text)
             {

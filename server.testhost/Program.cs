@@ -18,6 +18,13 @@ public static class Program
         if (args is ["cli", ..]) return await Wiremote.Program.Main(args[1..]);
         if (args.Length > 1 && args[0] == NativePlatform.ShimArgument) return NativePlatform.RunShim(args[1..]);
 
+        // For tests of the launcher: shows how arguments arrive.
+        if (args is ["show-args", ..])
+        {
+            foreach (var a in args[1..]) Console.WriteLine($"[{a}]");
+            return 7;
+        }
+
         string? Option(string name) => Array.IndexOf(args, name) is >= 0 and var i && i + 1 < args.Length ? args[i + 1] : null;
         string dir = Option("--data-dir") ?? throw new ArgumentException("--data-dir is missing");
         var paths = new AppPaths(dir, dir, dir);

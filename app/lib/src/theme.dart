@@ -3,7 +3,10 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 
 import 'client.dart';
+import 'clipboard_sync.dart';
+import 'platform/native.dart';
 import 'settings.dart';
+import 'transfers.dart';
 
 const brandAccent = Color(0xFFB0914F);
 
@@ -115,6 +118,8 @@ ThemeData buildTheme(Palette p) {
     brightness: p.light ? Brightness.light : Brightness.dark,
   ).copyWith(primary: brandAccent, surface: p.surface, onSurface: p.text);
   return ThemeData(
+    // Bundled, so the web UI never asks a font server.
+    fontFamily: 'Roboto',
     colorScheme: scheme,
     scaffoldBackgroundColor: p.bg,
     canvasColor: p.surface3,
@@ -237,6 +242,9 @@ class AppScope extends InheritedWidget {
     required this.client,
     required this.visuals,
     required this.palette,
+    required this.native,
+    required this.clipboard,
+    required this.transfers,
     required super.child,
   });
 
@@ -244,6 +252,9 @@ class AppScope extends InheritedWidget {
   final WiremoteClient client;
   final Visuals visuals;
   final Palette palette;
+  final Native native;
+  final ClipboardSync clipboard;
+  final Transfers transfers;
 
   static AppScope of(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<AppScope>()!;

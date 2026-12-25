@@ -57,11 +57,11 @@ public sealed class WindowsTests
     [Fact]
     public void The_program_runs_inside_a_job_and_keeps_its_arguments_and_exit_code()
     {
-        var info = NativePlatform.CreateLauncher().Tracked("x", "powershell",
-            ["-NoProfile", "-Command", "& { param($a, $b) \"$a|$b\"; exit 7 }", "a b", "c"], null);
+        string[] args = ["a b", "", "\"quoted\"", "back\\slash\\", "%PATH%", "& echo x"];
+        var info = NativePlatform.CreateLauncher().Tracked("x", Path.Combine(AppContext.BaseDirectory, "Wiremote.TestHost.exe"), ["show-args", .. args], null);
         info.RedirectStandardOutput = true;
         using var p = Process.Start(info)!;
-        Assert.Equal("a b|c", p.StandardOutput.ReadToEnd().Trim());
+        Assert.Equal(args.Select(a => $"[{a}]"), p.StandardOutput.ReadToEnd().Split("\r\n", StringSplitOptions.RemoveEmptyEntries));
         p.WaitForExit();
         Assert.Equal(7, p.ExitCode);
     }

@@ -9,7 +9,8 @@ done
 gh run watch "$run" --exit-status --interval 10 > /dev/null; code=$?
 gh run view "$run" --json jobs -q '.jobs[] | "\(.conclusion)\t\(.name)\t\(.databaseId)"' | while IFS=$'\t' read -r result name id; do
     echo "== $name: $result"
-    gh api "repos/{owner}/{repo}/actions/jobs/$id/logs" 2>/dev/null | cut -c30- | grep -aE "Total:|tests passed|Some tests failed" | tail -2
-    if [ "$result" != success ]; then gh api "repos/{owner}/{repo}/actions/jobs/$id/logs" 2>/dev/null | cut -c30- | grep -aE -A7 "\[FAIL\]|: error |##\[error\]|\[E\]" | cut -c1-300 | head -90; fi
+    log=$(gh run view --job "$id" --log 2>/dev/null | cut -f3- | cut -c30-)
+    grep -aE "Total:|tests passed|Some tests failed" <<< "$log" | tail -2
+    if [ "$result" != success ]; then grep -aE -A7 "\[FAIL\]|: error |##\[error\]|\[E\]" <<< "$log" | cut -c1-260 | head -120; fi
 done
 exit $code

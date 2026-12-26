@@ -102,7 +102,11 @@ public sealed class ProtocolTests
         await using var s = await TestServer.StartAsync(t => t.Config.ClipboardMaxBytes = 1000);
         await using var other = await s.PairAndConnectAsync("Other");
         await using var c = await s.PairAndConnectAsync();
-        c.Send(new { type = "type_text", text = new string('x', 200_000) });
+        try { c.Send(new { type = "type_text", text = new string('x', 200_000) }); }
+        catch (Exception ex) when (ex is OperationCanceledException or System.Net.WebSockets.WebSocketException)
+        {
+            // The server may hang up before everything is sent.
+        }
         await c.WaitForCloseAsync();
         other.Send(new { type = "ping" });
         await other.WaitForAsync("pong");

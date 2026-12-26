@@ -94,6 +94,7 @@ public sealed class FakePlatform : IAudio, IBrightness, IMedia, IDisplays, IPowe
     public string? ClipboardProblem;
     public void ChangeClipboardProblem(string? problem) { ClipboardProblem = problem; ProblemChanged?.Invoke(); }
     public string? ClipboardWatchProblem;
+    public byte[]? Image;
     void IClipboard.Start() { }
     string? IClipboard.Problem => ClipboardProblem;
     string? IClipboard.WatchProblem => ClipboardWatchProblem ?? ClipboardProblem;
@@ -107,6 +108,20 @@ public sealed class FakePlatform : IAudio, IBrightness, IMedia, IDisplays, IPowe
         if (ClipboardWriteDelay == TimeSpan.Zero) Copy(text);
         else _ = Task.Delay(ClipboardWriteDelay, CancellationToken.None).ContinueWith(_ => Copy(text), TaskScheduler.Default);
         return Task.CompletedTask;
+    }
+    Task<ClipboardImage> IClipboard.ReadImageAsync(int maxBytes, CancellationToken ct) => Task.FromResult(
+        Content.Kind != ClipboardKind.Image ? new ClipboardImage(Content.Kind == ClipboardKind.Text ? ClipboardKind.Unsupported : Content.Kind)
+        : Image!.Length > maxBytes ? new ClipboardImage(ClipboardKind.TooLarge) : new ClipboardImage(ClipboardKind.Image, Image));
+    Task IClipboard.WriteImageAsync(byte[] png, CancellationToken ct)
+    {
+        Record($"clipboard image {Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(png))}");
+        CopyImage(png);
+        return Task.CompletedTask;
+    }
+    public void CopyImage(byte[] png)
+    {
+        Image = png;
+        Copy(new ClipboardContent(ClipboardKind.Image));
     }
     /// <summary>Like a program on the PC copying something.</summary>
     public void Copy(string text) => Copy(new ClipboardContent(ClipboardKind.Text, text));

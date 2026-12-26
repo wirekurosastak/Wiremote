@@ -52,6 +52,7 @@ It runs all tests, builds, checks that nothing is signed with the debug key, and
 - [ ] "Keep screen awake", in the app and in the browser.
 - [ ] Turn on "Stay connected in the background", lock the phone for half an hour, then copy something on the PC. Some
       manufacturers stop such services; then exclude Wiremote from battery optimisation.
+- [ ] "Copy from PC" with a picture, then paste it in a chat app. Copy a photo (JPEG) on the phone, then "Send to PC".
 - [ ] Share a photo and a large video from the gallery.
 - [ ] Switch between Wi-Fi and mobile data and back while a file is on its way.
 - [ ] Wake the PC. Turn on Wake-on-LAN in the BIOS and for the network card first.
@@ -67,6 +68,7 @@ It runs all tests, builds, checks that nothing is signed with the debug key, and
 ### On Windows
 - [ ] `install.ps1 install` as a normal user: one administrator prompt, no window, still there after logging in again.
 - [ ] Mouse, keyboard, media keys, volume mixer, brightness on a laptop, monitors, sleep.
+- [ ] Press Print Screen, then "Copy from PC". Send a picture to the PC and paste it into Paint and a browser.
 - [ ] The clipboard with a password manager: the password must not arrive on the phone.
 - [ ] SmartScreen warns about the program, because it is not signed.
 

@@ -70,7 +70,7 @@ class FakeClient extends WiremoteClient {
   }
 
   @override
-  Future<Uint8List> fetch(String path) async =>
+  Future<Uint8List> fetch(String path, {int maxBytes = 0}) async =>
       throw const ServerException('x', 'x');
 }
 

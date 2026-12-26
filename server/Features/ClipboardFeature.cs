@@ -1,5 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Wiremote.Net;
 using Wiremote.Platform;
 using Wiremote.Protocol;
@@ -8,8 +10,8 @@ using Wiremote.Security;
 namespace Wiremote.Features;
 
 /// <summary>
-/// Text clipboard in both directions. Content is sent to a device only when it asked for it, and never back to the
-/// device it came from.
+/// Clipboard in both directions. Text is sent to a device only when it asked for it, and never back to the device it
+/// came from. Pictures go over HTTPS requests of their own, and only when somebody taps a button.
 /// </summary>
 public sealed class ClipboardFeature : Feature
 {
@@ -18,6 +20,9 @@ public sealed class ClipboardFeature : Feature
     private readonly Hub _hub;
     private readonly Debounce _onChange;
     private readonly SemaphoreSlim _gate = new(1, 1);
+    /// <summary>Pictures are held in memory, so only one arrives at a time.</summary>
+    private readonly SemaphoreSlim _imageUpload = new(1, 1);
+    private static readonly TimeSpan ImageUploadLimit = TimeSpan.FromSeconds(60);
     private CancellationToken _stopping;
 
     /// <summary>Hash of the text last seen on the PC or written to it.</summary>
@@ -43,7 +48,7 @@ public sealed class ClipboardFeature : Feature
     }
 
     public override IEnumerable<KeyValuePair<string, object>> Describe(Device device) =>
-        [new("clipboard", new { problem = _clipboard.Problem, watchProblem = _clipboard.WatchProblem, maxBytes = _config.ClipboardMaxBytes })];
+        [new("clipboard", new { problem = _clipboard.Problem, watchProblem = _clipboard.WatchProblem, maxBytes = _config.ClipboardMaxBytes, imageMaxBytes = _config.ClipboardImageMaxBytes })];
 
     /// <summary>Line endings differ between systems, so they do not count as a change.</summary>
     private static byte[] Hash(string text) => SHA256.HashData(Encoding.UTF8.GetBytes(text.Replace("\r\n", "\n")));
@@ -105,7 +110,7 @@ public sealed class ClipboardFeature : Feature
 
     private async Task SetAsync(Connection c, Message m)
     {
-        if (_clipboard.Problem is { } problem) throw new RequestException("unsupported", problem);
+        CheckAvailable();
         string text = m.Text("text", _config.ClipboardMaxBytes);
         if (Encoding.UTF8.GetByteCount(text) > _config.ClipboardMaxBytes) throw new RequestException("too_large", "the text is too long");
         await _gate.WaitAsync(_stopping);
@@ -151,21 +156,76 @@ public sealed class ClipboardFeature : Feature
 
     private async Task GetAsync(Connection c, Message m)
     {
-        if (_clipboard.Problem is { } problem) throw new RequestException("unsupported", problem);
+        CheckAvailable();
+        bool images = m.Has("images") && m.Bool("images");
         await _gate.WaitAsync(_stopping);
         try
         {
             var content = await _clipboard.ReadTextAsync(_config.ClipboardMaxBytes, _stopping);
-            switch (content.Kind)
-            {
-                case ClipboardKind.Text: c.Send(new { type = "clipboard", id = m.Id, text = content.Text, auto = false }); break;
-                case ClipboardKind.Empty: throw RequestException.NotFound("the PC's clipboard is empty");
-                case ClipboardKind.Sensitive: throw RequestException.NotAllowed("the PC's clipboard holds a password, so it is not sent");
-                case ClipboardKind.TooLarge: throw new RequestException("too_large", "the PC's clipboard is too large");
-                default: throw new RequestException("unsupported", "the PC's clipboard does not hold text");
-            }
+            if (content.Kind == ClipboardKind.Text) c.Send(new { type = "clipboard", id = m.Id, text = content.Text, auto = false });
+            // The device fetches it with a request of its own.
+            else if (content.Kind == ClipboardKind.Image && images) c.Send(new { type = "clipboard", id = m.Id, image = true, auto = false });
+            else throw Refusal(content.Kind);
         }
         finally { _gate.Release(); }
+    }
+
+    private void CheckAvailable()
+    {
+        if (_clipboard.Problem is { } problem) throw new RequestException("unsupported", problem);
+    }
+
+    private static RequestException Refusal(ClipboardKind kind) => kind switch
+    {
+        ClipboardKind.Empty => RequestException.NotFound("the PC's clipboard is empty"),
+        ClipboardKind.Sensitive => RequestException.NotAllowed("the PC's clipboard holds a password, so it is not sent"),
+        ClipboardKind.TooLarge => new RequestException("too_large", "the PC's clipboard is too large"),
+        _ => new RequestException("unsupported", "the PC's clipboard holds something that cannot be sent"),
+    };
+
+    public async Task SendImageAsync(HttpContext context)
+    {
+        CheckAvailable();
+        ClipboardImage image;
+        await _gate.WaitAsync(context.RequestAborted);
+        try { image = await _clipboard.ReadImageAsync(_config.ClipboardImageMaxBytes, context.RequestAborted); }
+        finally { _gate.Release(); }
+        if (image.Kind != ClipboardKind.Image) throw Refusal(image.Kind);
+        context.Response.ContentType = "image/png";
+        context.Response.ContentLength = image.Png!.Length;
+        context.Response.Headers.CacheControl = "no-store";
+        await context.Response.Body.WriteAsync(image.Png, context.RequestAborted);
+    }
+
+    public async Task ReceiveImageAsync(HttpContext context, Device device)
+    {
+        CheckAvailable();
+        if (context.Request.ContentLength is not > 0) throw RequestException.Bad("the length is missing");
+        int length = (int)Math.Min(context.Request.ContentLength.Value, int.MaxValue);
+        if (length > _config.ClipboardImageMaxBytes) throw new RequestException("too_large", "the picture is too large for the clipboard; send it as a file");
+        if (!_imageUpload.Wait(0, CancellationToken.None)) throw new RequestException("busy", "another picture is on its way");
+        try
+        {
+            context.Features.Get<IHttpMaxRequestBodySizeFeature>()!.MaxRequestBodySize = length;
+            // What was stuck in a Wi-Fi gap must not land on the clipboard much later.
+            using var stop = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, _stopping);
+            stop.CancelAfter(ImageUploadLimit);
+            using var body = new MemoryStream();
+            await context.Request.Body.CopyToAsync(body, stop.Token);
+            byte[] png = body.ToArray();
+            if (!ClipboardImage.IsPng(png)) throw RequestException.Bad("this is not a PNG picture");
+            await _gate.WaitAsync(stop.Token);
+            try
+            {
+                // It may have been revoked while the picture was on its way.
+                if (!_hub.IsOnline(device.Id)) throw RequestException.NotAllowed("this device is not connected");
+                _currentHash = null;
+                await _clipboard.WriteImageAsync(png, stop.Token);
+            }
+            finally { _gate.Release(); }
+        }
+        finally { _imageUpload.Release(); }
+        await WiremoteServer.WriteJsonAsync(context, new { type = "done" });
     }
 
     public override void Register(Router router)

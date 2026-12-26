@@ -171,11 +171,15 @@ class WiremoteClient {
     offers.value = const [];
   }
 
-  Future<Uint8List> fetch(String path) {
-    final pc = settings.pc;
-    if (pc == null) throw const ServerException('failed', 'No PC is paired.');
-    return transport.getBytes(pc, path);
-  }
+  SavedPc get _paired =>
+      settings.pc ??
+      (throw const ServerException('failed', 'No PC is paired.'));
+
+  Future<Uint8List> fetch(String path, {int maxBytes = defaultMaxAnswer}) =>
+      transport.getBytes(_paired, path, maxBytes: maxBytes);
+
+  Future<void> put(String path, Uint8List bytes) =>
+      transport.putBytes(_paired, path, bytes);
 
   /// Send a message that needs no answer. While offline, media buttons are
   /// kept for two seconds; everything else is dropped.

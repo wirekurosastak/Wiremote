@@ -62,8 +62,10 @@ internal sealed class X11Clipboard : IDisposable
     private sealed class Reader
     {
         public required int MaxBytes;
-        public readonly TaskCompletionSource<ClipboardContent> Result = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public readonly long Deadline = Environment.TickCount64 + 3000;
+        public bool WantsImage;
+        /// <summary>Kind Text or Image comes with the data; every other kind without.</summary>
+        public readonly TaskCompletionSource<(ClipboardKind Kind, byte[] Data)> Result = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public long Deadline = Environment.TickCount64 + 3000;
         public bool AskedTypes, Incremental;
         public readonly MemoryStream Data = new();
     }
@@ -75,7 +77,7 @@ internal sealed class X11Clipboard : IDisposable
     }
 
     private readonly IntPtr _d;
-    private readonly nuint _window, _clipboard, _targets, _utf8, _textUtf8, _incr, _property, _password, _atom, _timestamp;
+    private readonly nuint _window, _clipboard, _targets, _utf8, _textUtf8, _incr, _property, _password, _atom, _timestamp, _png;
     private readonly int _fixesEvent;
     private readonly int _chunk;
     private readonly ExitHandler _onLost;
@@ -86,6 +88,7 @@ internal sealed class X11Clipboard : IDisposable
     private readonly TaskCompletionSource _ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private Reader? _reader;
     private byte[]? _owned;
+    private bool _ownsImage;
     private volatile bool _stop;
 
     public Task Ended => _ended.Task;
@@ -101,6 +104,7 @@ internal sealed class X11Clipboard : IDisposable
         nuint Atom(string name) => XInternAtom(d, name, 0);
         (_clipboard, _targets, _utf8, _textUtf8, _incr) = (Atom("CLIPBOARD"), Atom("TARGETS"), Atom("UTF8_STRING"), Atom("text/plain;charset=utf-8"), Atom("INCR"));
         (_property, _password, _atom, _timestamp) = (Atom("WIREMOTE_CLIPBOARD"), Atom(LinuxClipboard.PasswordHint), Atom("ATOM"), Atom("TIMESTAMP"));
+        _png = Atom(LinuxClipboard.Png);
         // The request limit is in units of 4 bytes. Stay well below it.
         _chunk = (int)Math.Min(XMaxRequestSize(d) * 2, 256 * 1024);
         _window = XCreateSimpleWindow(d, XDefaultRootWindow(d), -10, -10, 1, 1, 0, 0, 0);
@@ -131,16 +135,31 @@ internal sealed class X11Clipboard : IDisposable
         catch (DllNotFoundException) { return null; }
     }
 
-    public Task<ClipboardContent> ReadAsync(int maxBytes, CancellationToken ct)
+    public async Task<ClipboardContent> ReadAsync(int maxBytes, CancellationToken ct)
     {
-        var r = new Reader { MaxBytes = maxBytes };
+        var (kind, data) = await RequestAsync(new Reader { MaxBytes = maxBytes }, ct);
+        return kind == ClipboardKind.Text ? LinuxClipboard.Decode(data) : new ClipboardContent(kind);
+    }
+
+    public async Task<ClipboardImage> ReadImageAsync(int maxBytes, CancellationToken ct)
+    {
+        var (kind, data) = await RequestAsync(new Reader { MaxBytes = maxBytes, WantsImage = true }, ct);
+        return kind == ClipboardKind.Image ? ClipboardImage.From(data) : new ClipboardImage(kind);
+    }
+
+    private Task<(ClipboardKind Kind, byte[] Data)> RequestAsync(Reader r, CancellationToken ct)
+    {
         Post(() => _readers.Enqueue(r));
         return r.Result.Task.WaitAsync(ct);
     }
 
-    public void Write(string text) => Post(() =>
+    public void Write(string text) => Own(Encoding.UTF8.GetBytes(text), image: false);
+    public void WriteImage(byte[] png) => Own(png, image: true);
+
+    private void Own(byte[] data, bool image) => Post(() =>
     {
-        _owned = Encoding.UTF8.GetBytes(text);
+        _owned = data;
+        _ownsImage = image;
         XSetSelectionOwner(_d, _clipboard, _window, 0);
     });
 
@@ -168,7 +187,7 @@ internal sealed class X11Clipboard : IDisposable
                     lock (_work) if (!_work.TryDequeue(out next)) break;
                     next();
                 }
-                if (_reader != null && Environment.TickCount64 > _reader.Deadline) Finish(new ClipboardContent(ClipboardKind.Empty));
+                if (_reader != null && Environment.TickCount64 > _reader.Deadline) Finish(ClipboardKind.Empty);
                 if (_reader == null && _readers.TryDequeue(out var r)) Begin(r);
                 XFlush(_d);
                 // Short, because other threads cannot wake this one up.
@@ -176,20 +195,20 @@ internal sealed class X11Clipboard : IDisposable
             }
         }
         catch (Exception ex) { Log.Error("CLIPBOARD", $"{ex.GetType().Name}: {ex.Message}"); }
-        while (_reader != null || _readers.TryDequeue(out _reader)) Finish(new ClipboardContent(ClipboardKind.Unsupported));
+        while (_reader != null || _readers.TryDequeue(out _reader)) Finish(ClipboardKind.Unsupported);
         _ended.TrySetResult();
     }
 
     private void Begin(Reader r)
     {
         _reader = r;
-        if (XGetSelectionOwner(_d, _clipboard) == 0) Finish(new ClipboardContent(ClipboardKind.Empty));
+        if (XGetSelectionOwner(_d, _clipboard) == 0) Finish(ClipboardKind.Empty);
         else XConvertSelection(_d, _clipboard, _targets, _property, _window, 0);
     }
 
-    private void Finish(ClipboardContent content)
+    private void Finish(ClipboardKind kind, byte[]? data = null)
     {
-        _reader!.Result.TrySetResult(content);
+        _reader!.Result.TrySetResult((kind, data ?? []));
         _reader = null;
     }
 
@@ -228,32 +247,36 @@ internal sealed class X11Clipboard : IDisposable
         if (_reader is not { } r) return;
         if (property == 0)
         {
-            Finish(new ClipboardContent(r.AskedTypes ? ClipboardKind.Unsupported : ClipboardKind.Empty));
+            Finish(r.AskedTypes ? ClipboardKind.Unsupported : ClipboardKind.Empty);
             return;
         }
         var (type, _, data) = TakeProperty();
         if (!r.AskedTypes)
         {
             var offered = MemoryMarshal.Cast<byte, ulong>(data).ToArray();
-            if (offered.Contains(_password)) Finish(new ClipboardContent(ClipboardKind.Sensitive));
-            else if (!offered.Contains(_utf8)) Finish(new ClipboardContent(ClipboardKind.Unsupported));
+            bool text = offered.Contains(_utf8), image = !text && offered.Contains(_png);
+            if (offered.Contains(_password)) Finish(ClipboardKind.Sensitive);
+            else if (image && !r.WantsImage) Finish(ClipboardKind.Image);
+            else if (r.WantsImage ? !image : !text) Finish(ClipboardKind.Unsupported);
             else
             {
                 r.AskedTypes = true;
-                XConvertSelection(_d, _clipboard, _utf8, _property, _window, 0);
+                XConvertSelection(_d, _clipboard, image ? _png : _utf8, _property, _window, 0);
             }
         }
         else if (type == _incr) r.Incremental = true;
-        else if (data.Length > r.MaxBytes) Finish(new ClipboardContent(ClipboardKind.TooLarge));
-        else Finish(LinuxClipboard.Decode(data));
+        else if (data.Length > r.MaxBytes) Finish(ClipboardKind.TooLarge);
+        else Finish(r.WantsImage ? ClipboardKind.Image : ClipboardKind.Text, data);
     }
 
     private void ReadPiece()
     {
         var r = _reader!;
         var (_, _, data) = TakeProperty();
-        if (data.Length == 0) Finish(LinuxClipboard.Decode(r.Data.ToArray()));
-        else if (r.Data.Length + data.Length > r.MaxBytes) Finish(new ClipboardContent(ClipboardKind.TooLarge));
+        // A large picture may take longer than the limit for a single answer.
+        r.Deadline = Environment.TickCount64 + 3000;
+        if (data.Length == 0) Finish(r.WantsImage ? ClipboardKind.Image : ClipboardKind.Text, r.Data.ToArray());
+        else if (r.Data.Length + data.Length > r.MaxBytes) Finish(ClipboardKind.TooLarge);
         else r.Data.Write(data);
     }
 
@@ -264,10 +287,10 @@ internal sealed class X11Clipboard : IDisposable
         if (_owned == null) answered = 0;
         else if (target == _targets)
         {
-            var list = MemoryMarshal.AsBytes<ulong>(new ulong[] { _targets, _utf8, _textUtf8 }).ToArray();
-            XChangeProperty(_d, requestor, property, _atom, 32, 0, list, 3);
+            ulong[] offered = _ownsImage ? [_targets, _png] : [_targets, _utf8, _textUtf8];
+            XChangeProperty(_d, requestor, property, _atom, 32, 0, MemoryMarshal.AsBytes<ulong>(offered).ToArray(), offered.Length);
         }
-        else if (target == _utf8 || target == _textUtf8)
+        else if (_ownsImage ? target == _png : target == _utf8 || target == _textUtf8)
         {
             if (_owned.Length <= _chunk) XChangeProperty(_d, requestor, property, target, 8, 0, _owned, _owned.Length);
             else

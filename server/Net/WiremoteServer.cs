@@ -42,6 +42,7 @@ public sealed class WiremoteServer : IAsyncDisposable
     public PairingService Pairing { get; }
     public ServerCertificate Certificate { get; }
     public FileFeature Files { get; }
+    private readonly ClipboardFeature _clipboard;
     public int Port { get; private set; }
     public string Name => _config.Name;
     public static string Version { get; } = typeof(WiremoteServer).Assembly.GetName().Version!.ToString(3);
@@ -61,6 +62,7 @@ public sealed class WiremoteServer : IAsyncDisposable
 
         var input = new InputFeature(platform.Input);
         Files = new FileFeature(config, paths, Hub, Devices, _time);
+        _clipboard = new ClipboardFeature(platform.Clipboard, config, Hub);
         _features =
         [
             new AudioFeature(platform.Audio, Hub),
@@ -69,7 +71,7 @@ public sealed class WiremoteServer : IAsyncDisposable
             new MediaFeature(platform.Media, input, Hub),
             new PowerFeature(platform.Power, Hub, _time),
             input,
-            new ClipboardFeature(platform.Clipboard, config, Hub),
+            _clipboard,
             new CommandFeature(platform.Launcher, platform.System, config, paths, Hub, Devices),
             Files,
             new LinkFeature(platform.Launcher),
@@ -131,6 +133,8 @@ public sealed class WiremoteServer : IAsyncDisposable
         app.MapGet("/ws", SocketAsync);
         app.MapPost("/api/pair", PairAsync);
         app.MapGet("/api/thumbnail", ThumbnailAsync);
+        app.MapGet("/api/clipboard/image", c => WithDeviceAsync(c, _ => _clipboard.SendImageAsync(c)));
+        app.MapPut("/api/clipboard/image", c => WithDeviceAsync(c, d => _clipboard.ReceiveImageAsync(c, d)));
         app.MapPut("/api/files/{id}", c => WithDeviceAsync(c, d => Files.UploadAsync(c, d)));
         app.MapPost("/api/files/{id}/finish", c => WithDeviceAsync(c, d => Files.FinishAsync(c, d)));
         app.MapGet("/api/files/{id}/hash", c => WithDeviceAsync(c, d => Files.HashAsync(c, d)));

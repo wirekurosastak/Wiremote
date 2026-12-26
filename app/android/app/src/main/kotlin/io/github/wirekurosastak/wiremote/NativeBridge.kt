@@ -3,12 +3,15 @@ package io.github.wirekurosastak.wiremote
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -17,9 +20,12 @@ import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.webkit.MimeTypeMap
+import androidx.core.content.FileProvider
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.concurrent.Executors
@@ -28,6 +34,7 @@ import java.util.concurrent.Executors
 @SuppressLint("StaticFieldLeak") // the application context, and an activity that clears itself
 object NativeBridge {
     private const val CHUNK = 256 * 1024
+    private const val MAX_PIXELS = 24_000_000
 
     private lateinit var app: Context
     private lateinit var channel: MethodChannel
@@ -58,6 +65,12 @@ object NativeBridge {
         when (call.method) {
             "deviceName" -> result.success(deviceName())
             "readClipboard" -> result.success(readClipboard())
+            "readClipboardPicture" -> {
+                // Only reading the clip itself needs the focus; the picture behind it is loaded on the worker.
+                val clip = app.getSystemService(ClipboardManager::class.java).primaryClip
+                onWorker(result) { readClipboardPicture(clip, call.argument("maxBytes")!!) }
+            }
+            "writeClipboardPicture" -> onWorker(result) { writeClipboardPicture(call.argument("png")!!); null }
             "pickFiles" -> pickFiles(result)
             "takeIncoming" -> takeIncoming(result)
             "startService" -> startService(result)
@@ -110,6 +123,51 @@ object NativeBridge {
         // The constant exists from Android 13 on, but password managers set it on older versions too.
         val sensitive = description.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true
         return mapOf("text" to if (sensitive) "-" else clip.getItemAt(0).text?.toString(), "sensitive" to sensitive)
+    }
+
+    /** The picture as PNG, whatever format the other app offers. */
+    private fun readClipboardPicture(clip: ClipData?, maxBytes: Int): Map<String, Any?>? {
+        if (clip == null || clip.itemCount == 0) return null
+        if (clip.description.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true) return mapOf("sensitive" to true)
+        val uri = clip.getItemAt(0).uri?.takeIf { it.scheme == "content" } ?: return null
+        val type = app.contentResolver.getType(uri) ?: return null
+        if (!type.startsWith("image/")) return null
+        if (type == "image/png") {
+            val bytes = app.contentResolver.openInputStream(uri)?.use { readUpTo(it, maxBytes + 1) } ?: return null
+            return mapOf("png" to bytes)
+        }
+        val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(app.contentResolver, uri)) { decoder, info, _ ->
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            // A 200 megapixel photo would not fit into memory.
+            var sample = 1
+            while (info.size.width.toLong() * info.size.height / (sample * sample) > MAX_PIXELS) sample *= 2
+            decoder.setTargetSampleSize(sample)
+        }
+        val png = ByteArrayOutputStream()
+        bitmap.compress(Bitmap.CompressFormat.PNG, 100, png)
+        bitmap.recycle()
+        return mapOf("png" to png.toByteArray())
+    }
+
+    private fun readUpTo(stream: InputStream, limit: Int): ByteArray {
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(CHUNK)
+        while (out.size() < limit) {
+            val n = stream.read(buffer, 0, minOf(CHUNK, limit - out.size()))
+            if (n < 0) break
+            out.write(buffer, 0, n)
+        }
+        return out.toByteArray()
+    }
+
+    /** The clipboard holds only a reference; the app that pastes may read this one file. */
+    private fun writeClipboardPicture(png: ByteArray) {
+        val folder = File(app.cacheDir, "clipboard").apply { mkdirs() }
+        folder.listFiles()?.forEach { it.delete() }
+        // A new name each time, or other apps would show the previous picture from their cache.
+        val file = File(folder, "picture-${System.currentTimeMillis()}.png").apply { writeBytes(png) }
+        val uri = FileProvider.getUriForFile(app, "${app.packageName}.clipboard", file)
+        app.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newUri(app.contentResolver, "Picture", uri))
     }
 
     // Things shared to the app

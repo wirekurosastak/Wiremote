@@ -91,8 +91,20 @@ public interface IInput : IDisposable
     int TypeText(string text);
 }
 
-public enum ClipboardKind { Text, Empty, Sensitive, Unsupported, TooLarge }
+/// <summary>Text wins when there is both text and a picture, as with cells copied from a spreadsheet.</summary>
+public enum ClipboardKind { Text, Image, Empty, Sensitive, Unsupported, TooLarge }
 public sealed record ClipboardContent(ClipboardKind Kind, string? Text = null);
+public sealed record ClipboardImage(ClipboardKind Kind, byte[]? Png = null)
+{
+    private static ReadOnlySpan<byte> Start => [0x89, (byte)'P', (byte)'N', (byte)'G', 13, 10, 26, 10, 0, 0, 0, 13, (byte)'I', (byte)'H', (byte)'D', (byte)'R'];
+
+    /// <summary>Signature, header and a size. Whoever pastes the picture decodes the rest.</summary>
+    public static bool IsPng(ReadOnlySpan<byte> data) => data.Length > 33 && data.StartsWith(Start)
+        && System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(data[16..]) > 0
+        && System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(data[20..]) > 0;
+
+    internal static ClipboardImage From(byte[] data) => IsPng(data) ? new(ClipboardKind.Image, data) : new(ClipboardKind.Unsupported);
+}
 
 public interface IClipboard : IDisposable
 {
@@ -107,6 +119,9 @@ public interface IClipboard : IDisposable
     string? Problem { get; }
     Task<ClipboardContent> ReadTextAsync(int maxBytes, CancellationToken ct);
     Task WriteTextAsync(string text, CancellationToken ct);
+    /// <summary>The picture as PNG, or the reason why there is none.</summary>
+    Task<ClipboardImage> ReadImageAsync(int maxBytes, CancellationToken ct);
+    Task WriteImageAsync(byte[] png, CancellationToken ct);
 }
 
 /// <summary>What is needed to start a program so that it and all its children can be stopped again.</summary>

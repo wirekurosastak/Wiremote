@@ -4,13 +4,14 @@ using System.Text;
 namespace Wiremote.Platform;
 
 /// <summary>
-/// Text clipboard. On Wayland through wl-clipboard, which needs the compositor's data-control protocol (KDE, wlroots
-/// desktops and others). Otherwise through X11.
+/// Text and pictures on the clipboard. On Wayland through wl-clipboard, which needs the compositor's data-control
+/// protocol (KDE, wlroots desktops and others). Otherwise through X11.
 /// </summary>
 internal sealed class LinuxClipboard : IClipboard
 {
     /// <summary>Set by KeePassXC, KWallet and others on passwords.</summary>
     internal const string PasswordHint = "x-kde-passwordManagerHint";
+    internal const string Png = "image/png";
     private static readonly string[] TextTypes = ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "STRING", "TEXT"];
 
     private readonly CancellationTokenSource _stop = new();
@@ -102,13 +103,35 @@ internal sealed class LinuxClipboard : IClipboard
     public async Task<ClipboardContent> ReadTextAsync(int maxBytes, CancellationToken ct)
     {
         if (_x11 is { } x) return await x.ReadAsync(maxBytes, ct);
-        if (CurrentProblem != null) return new ClipboardContent(ClipboardKind.Unsupported);
+        var (kind, type) = WaylandType();
+        if (kind != ClipboardKind.Text) return new ClipboardContent(kind);
+        var (read, data) = await PasteAsync(type!, maxBytes, ct);
+        return read == ClipboardKind.Text ? Decode(data) : new ClipboardContent(read);
+    }
 
+    public async Task<ClipboardImage> ReadImageAsync(int maxBytes, CancellationToken ct)
+    {
+        if (_x11 is { } x) return await x.ReadImageAsync(maxBytes, ct);
+        var (kind, type) = WaylandType();
+        if (kind != ClipboardKind.Image) return new ClipboardImage(kind == ClipboardKind.Text ? ClipboardKind.Unsupported : kind);
+        var (read, data) = await PasteAsync(type!, maxBytes, ct);
+        return read == ClipboardKind.Text ? ClipboardImage.From(data) : new ClipboardImage(read);
+    }
+
+    /// <summary>What the clipboard holds, and the name under which to ask for it.</summary>
+    private (ClipboardKind Kind, string? Type) WaylandType()
+    {
+        if (CurrentProblem != null) return (ClipboardKind.Unsupported, null);
         var types = (Tool.Run("wl-paste", "--list-types") ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        if (types.Length == 0) return new ClipboardContent(ClipboardKind.Empty);
-        if (types.Contains(PasswordHint)) return new ClipboardContent(ClipboardKind.Sensitive);
-        if (TextTypes.FirstOrDefault(types.Contains) is not { } type) return new ClipboardContent(ClipboardKind.Unsupported);
+        if (types.Length == 0) return (ClipboardKind.Empty, null);
+        if (types.Contains(PasswordHint)) return (ClipboardKind.Sensitive, null);
+        if (TextTypes.FirstOrDefault(types.Contains) is { } text) return (ClipboardKind.Text, text);
+        return types.Contains(Png) ? (ClipboardKind.Image, Png) : (ClipboardKind.Unsupported, null);
+    }
 
+    /// <summary>The content, with kind Text when all went well, whatever the type.</summary>
+    private static async Task<(ClipboardKind Kind, byte[] Data)> PasteAsync(string type, int maxBytes, CancellationToken ct)
+    {
         using var p = Process.Start(new ProcessStartInfo("wl-paste", ["--no-newline", "--type", type]) { RedirectStandardOutput = true, RedirectStandardError = true })!;
         _ = p.StandardError.ReadToEndAsync(CancellationToken.None);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -116,12 +139,18 @@ internal sealed class LinuxClipboard : IClipboard
         timeout.CancelAfter(3000);
         try
         {
-            var buffer = new byte[maxBytes + 1];
-            int length = await p.StandardOutput.BaseStream.ReadAtLeastAsync(buffer, buffer.Length, throwOnEndOfStream: false, timeout.Token);
-            if (length > maxBytes) return new ClipboardContent(ClipboardKind.TooLarge);
-            return Decode(buffer.AsSpan(0, length));
+            using var data = new MemoryStream();
+            var buffer = new byte[64 * 1024];
+            int n;
+            while ((n = await p.StandardOutput.BaseStream.ReadAsync(buffer, timeout.Token)) > 0)
+            {
+                if (data.Length + n > maxBytes) return (ClipboardKind.TooLarge, []);
+                data.Write(buffer, 0, n);
+                timeout.CancelAfter(3000);
+            }
+            return (ClipboardKind.Text, data.ToArray());
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new ClipboardContent(ClipboardKind.Empty); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return (ClipboardKind.Empty, []); }
         finally
         {
             try { if (!p.WaitForExit(100)) p.Kill(); } catch (InvalidOperationException) { }
@@ -141,9 +170,20 @@ internal sealed class LinuxClipboard : IClipboard
             x.Write(text);
             return;
         }
+        await CopyAsync("text/plain;charset=utf-8", Encoding.UTF8.GetBytes(text), ct);
+    }
+
+    public async Task WriteImageAsync(byte[] png, CancellationToken ct)
+    {
+        if (_x11 is { } x) x.WriteImage(png);
+        else await CopyAsync(Png, png, ct);
+    }
+
+    private static async Task CopyAsync(string type, byte[] data, CancellationToken ct)
+    {
         // wl-copy stays in the background to serve the content, so its output must not be redirected.
-        using var p = Process.Start(new ProcessStartInfo("wl-copy", ["--type", "text/plain;charset=utf-8"]) { RedirectStandardInput = true })!;
-        await p.StandardInput.BaseStream.WriteAsync(Encoding.UTF8.GetBytes(text), ct);
+        using var p = Process.Start(new ProcessStartInfo("wl-copy", ["--type", type]) { RedirectStandardInput = true })!;
+        await p.StandardInput.BaseStream.WriteAsync(data, ct);
         p.StandardInput.Close();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(3000);

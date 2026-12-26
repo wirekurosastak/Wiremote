@@ -77,6 +77,12 @@ class StallTimer {
   void stop() => _timer?.cancel();
 }
 
+const defaultMaxAnswer = 8 * 1024 * 1024;
+
+/// Enough for an album cover at once, and for a large picture on weak Wi-Fi.
+Duration timeLimit(int bytes) =>
+    Duration(seconds: 15 + (bytes > defaultMaxAnswer ? 45 : 0));
+
 typedef Progress = void Function(int bytes);
 
 /// A file the user chose to send.
@@ -97,7 +103,10 @@ abstract interface class Transport {
     required String installId,
   });
 
-  Future<Uint8List> getBytes(SavedPc pc, String path);
+  Future<Uint8List> getBytes(SavedPc pc, String path, {int maxBytes});
+
+  /// Sends something small enough to be held in memory.
+  Future<void> putBytes(SavedPc pc, String path, Uint8List bytes);
 
   /// Sends the file's content for a transfer the PC has accepted, and returns
   /// the name it got there.

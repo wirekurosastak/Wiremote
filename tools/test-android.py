@@ -2,11 +2,11 @@
 """Uses the installed app on an emulator against the test host: pairing, clipboard, sharing, files, background.
 
 Usage: tools/test-android.py emulator-5580 dist/Wiremote-android.apk [part ...]
-Parts: clipboard sharing files background, and on images with a system bar and a file picker also: picker tile.
+Parts: clipboard picture sharing files background, and on images with a system bar and a file picker also: picker tile.
 Run background and tile last or alone; they leave "Stay connected" turned on.
 Refuses to touch anything but an emulator. Screenshots end up in TestResults/android/.
 """
-import hashlib, json, os, re, shlex, shutil, subprocess, sys, tempfile, threading, time
+import base64, hashlib, json, os, re, shlex, shutil, subprocess, sys, tempfile, threading, time
 import xml.etree.ElementTree as ET
 
 serial, apk = sys.argv[1:3]
@@ -128,6 +128,15 @@ def clipboard():
     print("ok  disconnects in the background by default")
 
 
+def picture():
+    png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+    top(); tap("CLIPBOARD")
+    tell("copy_image " + png); tap("Copy from PC"); until("the picture", lambda: any("Picture copied" in n[0] for n in nodes()))
+    tell('copy "something else"'); start = len(log); tap("Send to PC")
+    called("clipboard image " + hashlib.sha256(base64.b64decode(png)).hexdigest(), start)
+    print("ok  copies a picture in both directions, through Android's clipboard")
+
+
 def tile():
     """Needs an image with a system bar; the slim "atd" images have none."""
     top(); tap("CLIPBOARD")
@@ -233,7 +242,7 @@ try:
     adb("reverse", f"tcp:{PORT}", f"tcp:{PORT}")
     adb("install", "-r", "-g", apk); shell("pm", "clear", PKG); shell("pm", "grant", PKG, "android.permission.CAMERA")
     pairing()
-    for part in parts or ["clipboard", "sharing", "files", "background"]: globals()[part]()
+    for part in parts or ["clipboard", "picture", "sharing", "files", "background"]: globals()[part]()
     crashes = shell("logcat", "-d", "-b", "crash")
     assert PKG not in crashes, crashes[-3000:]
     print("ok  no crash")

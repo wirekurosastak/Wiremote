@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:js_interop';
+import 'dart:typed_data';
 
 import 'package:web/web.dart' as web;
 
@@ -26,6 +27,7 @@ class Native {
   bool get canDiscover => false;
   bool get canWake => false;
   bool get canSyncClipboard => false;
+  bool get canCopyPictures => true;
 
   String get deviceKind => 'Browser';
 
@@ -62,6 +64,26 @@ class Native {
 
   Future<void> writeClipboard(String text) =>
       web.window.navigator.clipboard.writeText(text).toDart;
+
+  Future<ClipboardPicture?> readClipboardPicture(int maxBytes) async {
+    final items = (await web.window.navigator.clipboard.read().toDart).toDart;
+    for (final item in items) {
+      if (!item.types.toDart.any((t) => t.toDart == 'image/png')) continue;
+      final blob = await item.getType('image/png').toDart;
+      final bytes = (await blob.arrayBuffer().toDart).toDart.asUint8List();
+      return ClipboardPicture(bytes);
+    }
+    return null;
+  }
+
+  Future<void> writeClipboardPicture(Uint8List png) {
+    final blob = web.Blob(
+      [png.toJS].toJS,
+      web.BlobPropertyBag(type: 'image/png'),
+    );
+    final item = web.ClipboardItem({'image/png': blob}.jsify()! as JSObject);
+    return web.window.navigator.clipboard.write([item].toJS).toDart;
+  }
 
   Future<List<PickedFile>> pickFiles() {
     final result = Completer<List<PickedFile>>();

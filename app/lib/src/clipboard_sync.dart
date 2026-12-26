@@ -8,6 +8,7 @@ import 'platform/transport.dart';
 import 'settings.dart';
 
 /// Keeps the two clipboards in step, as far as the phone's system allows.
+/// Pictures are copied only by button: a screenshot must not leave by itself.
 class ClipboardSync {
   ClipboardSync(this.client, this.native) {
     client.onClipboard = _onFromPc;
@@ -107,7 +108,7 @@ class ClipboardSync {
   /// "Send to PC". Returns what to tell the user.
   Future<String> sendToPc() async {
     final clip = await native.readClipboard();
-    if (clip == null) return 'There is no text on the clipboard.';
+    if (clip == null) return _sendPicture();
     if (clip.sensitive) {
       return 'This is marked as a password, so it is not sent.';
     }
@@ -115,11 +116,40 @@ class ClipboardSync {
     return 'Sent to the PC.';
   }
 
+  static const _picturePath = '/api/clipboard/image';
+
+  Future<String> _sendPicture() async {
+    final limit = client.features.value.pictureMaxBytes;
+    if (!native.canCopyPictures || limit == 0) {
+      return 'There is no text on the clipboard.';
+    }
+    final picture = await native.readClipboardPicture(limit);
+    if (picture == null) {
+      return 'There is no text or picture on the clipboard.';
+    }
+    if (picture.sensitive) {
+      return 'This is marked as a password, so it is not sent.';
+    }
+    if (picture.png.length > limit) {
+      return 'The picture is too large for the clipboard. Send it as a file.';
+    }
+    await client.put(_picturePath, picture.png);
+    return 'Picture sent to the PC.';
+  }
+
   Future<void> sendText(String text) => _send(text);
 
   /// "Copy from PC".
   Future<String> copyFromPc() async {
-    final answer = await client.request('clipboard_get');
+    final answer = await client.request('clipboard_get', {
+      if (native.canCopyPictures) 'images': true,
+    });
+    if (answer['image'] == true) {
+      final limit = client.features.value.pictureMaxBytes;
+      final png = await client.fetch(_picturePath, maxBytes: limit);
+      await native.writeClipboardPicture(png);
+      return 'Picture copied from the PC.';
+    }
     final text = '${answer['text']}';
     _settings.clipboardHash = hashOf(text);
     await native.writeClipboard(text);

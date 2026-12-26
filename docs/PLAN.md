@@ -292,7 +292,7 @@ namespace with no outside access. I check screenshots at phone and desktop width
    grouped, and the last one wins.
 5. **Sensitive content**: respect the KDE password hint, the Windows exclusion formats, and Android's sensitive flag.
    Such content is never sent, not even manually, and the UI says why.
-6. **Limit**: 1 MB of text by default. Images are left for later.
+6. **Limit**: 1 MB of text by default. Images were added later, see section 11.
 7. **Typing**: look up every level of the layout, including AltGr. For characters with no key, use KDE's own input
    protocol, which accepts any character from version 6. This PC has version 6. On X11, borrow an unused key for a
    moment. If neither works, skip the character and tell the app. The clipboard is never touched.
@@ -412,6 +412,9 @@ The simplest secure option was chosen each time. Where this section differs from
 - iOS has no file transfer and no background connection.
 - A browser with two tabs: the newer tab wins, and the older one says so instead of fighting back.
 - Automatic clipboard sync does not exist in browsers; the buttons do.
+- Pictures (added on 2026-12-26) are always PNG and go through `GET` and `PUT /api/clipboard/image`, up to 32 MB. The
+  device adds `"images": true` to `clipboard_get`, and the answer says `"image": true` instead of carrying text. They are
+  never sent automatically, so a screenshot cannot leave a device unnoticed. Text wins when there is both.
 
 **Tests**
 - `tools/test-session.sh` starts a hidden KDE session in a sandbox with its own `/tmp`, runtime folder, D-Bus and no

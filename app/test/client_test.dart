@@ -1,6 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wiremote/src/client.dart';
 import 'package:wiremote/src/clipboard_sync.dart';
@@ -469,6 +472,54 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 300));
       expect(notices, ['The clipboard text is too long to send.']);
       expect(sentToPc(), isEmpty);
+    });
+
+    // The smallest thing the PC takes for a picture.
+    final png = base64Decode(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGA'
+      'WjR9awAAAABJRU5ErkJggg==',
+    );
+
+    test('pictures go both ways, but only by button', () async {
+      await set(toPc: true, fromPc: true);
+      pc.tell('copy_image ${base64Encode(png)}');
+      phone.picture = ClipboardPicture(Uint8List.fromList([...png, 1]));
+      sync.onFocus(false);
+      sync.onFocus(true);
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      expect(sentToPc(), isEmpty);
+      expect(phone.picture!.png, hasLength(png.length + 1));
+
+      expect(await sync.copyFromPc(), 'Picture copied from the PC.');
+      expect(phone.picture!.png, png);
+      pc.tell('copy "x"');
+      expect(await sync.sendToPc(), 'Picture sent to the PC.');
+      expect(sentToPc(), ['clipboard image ${sha256.convert(png)}']);
+      // Text is preferred when there is some.
+      phone.clipboard = const ClipboardText('words');
+      expect(await sync.sendToPc(), 'Sent to the PC.');
+      expect(sentToPc().last, 'clipboard words');
+    });
+
+    test('a large picture arrives whole, a damaged one is refused', () async {
+      await set();
+      // Above what an ordinary answer may have.
+      final large = Uint8List(12 * 1024 * 1024)..setAll(0, png);
+      phone.picture = ClipboardPicture(large);
+      expect(await sync.sendToPc(), 'Picture sent to the PC.');
+      phone.picture = null;
+      expect(await sync.copyFromPc(), 'Picture copied from the PC.');
+      expect(sha256.convert(phone.picture!.png), sha256.convert(large));
+
+      phone.picture = ClipboardPicture(Uint8List(100));
+      await expectLater(sync.sendToPc(), throwsA(isA<ServerException>()));
+      phone.picture = ClipboardPicture(Uint8List(33 * 1024 * 1024));
+      expect(await sync.sendToPc(), contains('Send it as a file'));
+      phone.picture = ClipboardPicture(Uint8List(0), sensitive: true);
+      expect(await sync.sendToPc(), contains('password'));
+      phone.picture = null;
+      expect(await sync.sendToPc(), contains('no text or picture'));
+      expect(sentToPc(), hasLength(1));
     });
   });
 

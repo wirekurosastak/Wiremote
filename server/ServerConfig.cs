@@ -13,6 +13,7 @@ public sealed class ServerConfig
     /// <summary>Announce this PC on the local network, so the app can find it.</summary>
     public bool Discovery { get; set; } = true;
     public int ClipboardMaxBytes { get; set; } = 1024 * 1024;
+    public int ClipboardImageMaxBytes { get; set; } = 32 * 1024 * 1024;
     /// <summary>Where received files go. Defaults to Downloads/Wiremote.</summary>
     public string? FilesDir { get; set; }
     public long MaxFileBytes { get; set; } = 10L * 1024 * 1024 * 1024;
@@ -55,6 +56,7 @@ public sealed class ServerConfig
         Check(Port is >= 1 and <= 65535, "port must be 1 to 65535");
         Check(!string.IsNullOrWhiteSpace(Name) && Name.Length <= 100, "name must be 1 to 100 characters");
         Check(ClipboardMaxBytes is >= 1 and <= 2 * 1024 * 1024, "clipboardMaxBytes must be 1 to 2097152");
+        Check(ClipboardImageMaxBytes is >= 1 and <= 128 * 1024 * 1024, "clipboardImageMaxBytes must be 1 to 134217728");
         Check(MaxFileBytes >= 1, "maxFileBytes must be positive");
         Check(CommandTimeoutSeconds is >= 1 and <= 86400, "commandTimeoutSeconds must be 1 to 86400");
         Check(CommandMaxOutputBytes is >= 1024 and <= 64 * 1024 * 1024, "commandMaxOutputBytes must be 1024 to 67108864");

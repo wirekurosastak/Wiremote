@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Wiremote.Platform;
+using Wiremote.TestHost;
 
 namespace Wiremote.Tests;
 
@@ -22,6 +23,31 @@ public sealed class WindowsTests
         string large = string.Concat(Enumerable.Repeat("0123456789", 90_000));
         await c.WriteTextAsync(large, default);
         Assert.Equal(large, (await c.ReadTextAsync(1_000_000, default)).Text);
+    }
+
+    [Fact]
+    public async Task Pictures_go_through_the_clipboard_as_png_and_as_bitmap()
+    {
+        using var c = new WindowsClipboard();
+        c.Start();
+        byte[] png = new FakePlatform().Art!.Bytes;
+        await c.WriteImageAsync(png, default);
+        Assert.Equal(ClipboardKind.Image, (await c.ReadTextAsync(1000, default)).Kind);
+        Assert.Equal(png, (await c.ReadImageAsync(100_000, default)).Png);
+        Assert.Equal(ClipboardKind.TooLarge, (await c.ReadImageAsync(20, default)).Kind);
+
+        // What the Print Screen key leaves behind: a bitmap and nothing else. Two pixels, red and blue.
+        byte[] bitmap = [40, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 1, 0, 32, 0, .. new byte[24], 0, 0, 255, 0, 255, 0, 0, 0];
+        await c.PutForTestAsync(bitmap);
+        var image = await c.ReadImageAsync(100_000, default);
+        Assert.Equal(ClipboardKind.Image, image.Kind);
+        Assert.Equal([0, 0, 0, 2, 0, 0, 0, 1], image.Png![16..24]);
+        // And back: writing it adds a bitmap that holds the same colours.
+        await c.WriteImageAsync(image.Png, default);
+        Assert.Equal([0, 0, 255, 255, 255, 0, 0, 255], (await c.ReadBitmapForTestAsync())![40..48]);
+        await Assert.ThrowsAsync<Wiremote.Protocol.RequestException>(() => c.WriteImageAsync([.. png[..40], 1, 2, 3], default));
+        await c.WriteTextAsync("text again", default);
+        Assert.Equal(ClipboardKind.Unsupported, (await c.ReadImageAsync(1000, default)).Kind);
     }
 
     [Theory]

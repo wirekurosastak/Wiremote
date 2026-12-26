@@ -76,12 +76,32 @@ class WebTransport implements Transport {
   }
 
   @override
-  Future<Uint8List> getBytes(SavedPc pc, String path) async {
+  Future<Uint8List> getBytes(
+    SavedPc pc,
+    String path, {
+    int maxBytes = defaultMaxAnswer,
+  }) async {
     final response = await web.window
         .fetch(path.toJS, web.RequestInit(headers: _auth(pc)))
         .toDart;
     if (!response.ok) await _json(response);
     return (await response.arrayBuffer().toDart).toDart.asUint8List();
+  }
+
+  @override
+  Future<void> putBytes(SavedPc pc, String path, Uint8List bytes) async {
+    final response = await web.window
+        .fetch(
+          path.toJS,
+          web.RequestInit(
+            method: 'PUT',
+            headers: _auth(pc),
+            body: bytes.toJS,
+            signal: web.AbortSignal.timeout(60 * 1000),
+          ),
+        )
+        .toDart;
+    await _json(response);
   }
 
   @override

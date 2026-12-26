@@ -124,11 +124,14 @@ class IoTransport implements Transport {
     }
   }
 
-  static Future<Uint8List> _read(HttpClientResponse response) async {
+  static Future<Uint8List> _read(
+    HttpClientResponse response, [
+    int maxBytes = defaultMaxAnswer,
+  ]) async {
     final bytes = BytesBuilder(copy: false);
     await for (final chunk in response) {
       bytes.add(chunk);
-      if (bytes.length > 8 * 1024 * 1024) {
+      if (bytes.length > maxBytes) {
         throw const ServerException('failed', 'The answer is too large.');
       }
     }
@@ -147,22 +150,41 @@ class IoTransport implements Transport {
   }
 
   @override
-  Future<Uint8List> getBytes(SavedPc pc, String path) =>
-      _getBytes(pc, path).timeout(const Duration(seconds: 15));
+  Future<Uint8List> getBytes(
+    SavedPc pc,
+    String path, {
+    int maxBytes = defaultMaxAnswer,
+  }) => _withClient(pc, timeLimit(maxBytes), (client) async {
+    final request = await client.getUrl(pc.uri(path));
+    _authorize(request, pc);
+    final response = await request.close();
+    if (response.statusCode != 200) await _json(response);
+    return await _read(response, maxBytes);
+  });
 
-  Future<Uint8List> _getBytes(SavedPc pc, String path) async {
+  @override
+  Future<void> putBytes(SavedPc pc, String path, Uint8List bytes) =>
+      _withClient(pc, const Duration(seconds: 60), (client) async {
+        final request = await client.putUrl(pc.uri(path));
+        _authorize(request, pc);
+        request.contentLength = bytes.length;
+        request.add(bytes);
+        await _json(await request.close());
+      });
+
+  /// Closes the connection when the time is up, so nothing arrives later.
+  static Future<T> _withClient<T>(
+    SavedPc pc,
+    Duration limit,
+    Future<T> Function(HttpClient client) work,
+  ) async {
     final pinned = _pinned(pc);
-    final client = pinned.http;
     try {
-      final request = await client.getUrl(pc.uri(path));
-      _authorize(request, pc);
-      final response = await request.close();
-      if (response.statusCode != 200) await _json(response);
-      return await _read(response);
+      return await work(pinned.http).timeout(limit);
     } catch (e, s) {
       _translate(pinned, e, s);
     } finally {
-      client.close(force: true);
+      pinned.http.close(force: true);
     }
   }
 

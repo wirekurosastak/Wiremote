@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using Wiremote.Platform;
+using Wiremote.TestHost;
 
 namespace Wiremote.Tests;
 
@@ -61,9 +62,65 @@ public sealed class DesktopClipboardTests
         WlCopy("hunter2", "--sensitive");
         Assert.Equal(new ClipboardContent(ClipboardKind.Sensitive), await ReadAsync(c));
         WlCopy("not really a picture", "--type", "image/png");
+        Assert.Equal(ClipboardKind.Image, (await ReadAsync(c)).Kind);
+        Assert.Equal(ClipboardKind.Unsupported, (await c.ReadImageAsync(1000, CancellationToken.None)).Kind);
+        WlCopy("<b>x</b>", "--type", "application/x-something");
         Assert.Equal(ClipboardKind.Unsupported, (await ReadAsync(c)).Kind);
         Process.Start("wl-copy", ["--clear"]).WaitForExit(5000);
         Assert.Equal(ClipboardKind.Empty, (await ReadAsync(c)).Kind);
+    }
+
+    /// <summary>A valid start followed by noise: large enough to be handed over in pieces.</summary>
+    private static byte[] Picture(int length)
+    {
+        var png = new byte[length];
+        new Random(1).NextBytes(png);
+        new FakePlatform().Art!.Bytes.AsSpan(0, 33).CopyTo(png);
+        return png;
+    }
+
+    [Fact]
+    public async Task Wayland_reads_and_writes_pictures()
+    {
+        var (c, changes) = await StartAsync();
+        using var _ = c;
+        foreach (int length in new[] { 100, 8_000_000 })
+        {
+            byte[] png = Picture(length);
+            int before = changes();
+            await c.WriteImageAsync(png, CancellationToken.None);
+            await TestServer.Until(() => changes() > before);
+            Assert.Equal("image/png", Tool.Run("wl-paste", "--list-types")!.Trim());
+            Assert.Equal(ClipboardKind.Image, (await ReadAsync(c)).Kind);
+            Assert.Equal(png, (await c.ReadImageAsync(length, CancellationToken.None)).Png);
+            Assert.Equal(ClipboardKind.TooLarge, (await c.ReadImageAsync(length - 1, CancellationToken.None)).Kind);
+        }
+        await c.WriteTextAsync("text", CancellationToken.None);
+        Assert.Equal("text", (await ReadAsync(c)).Text);
+        Assert.Equal(ClipboardKind.Unsupported, (await c.ReadImageAsync(1000, CancellationToken.None)).Kind);
+    }
+
+    [Fact]
+    public async Task X11_reads_and_writes_pictures()
+    {
+        Assert.SkipUnless(DesktopInputTests.Inside, DesktopInputTests.OnlyInside);
+        int changes = 0;
+        using var a = X11Clipboard.TryStart(() => { })!;
+        using var b = X11Clipboard.TryStart(() => Interlocked.Increment(ref changes))!;
+        foreach (int length in new[] { 100, 8_000_000 })
+        {
+            byte[] png = Picture(length);
+            int before = Volatile.Read(ref changes);
+            a.WriteImage(png);
+            await TestServer.Until(() => Volatile.Read(ref changes) > before);
+            Assert.Equal(ClipboardKind.Image, (await b.ReadAsync(1000, CancellationToken.None)).Kind);
+            Assert.Equal(png, (await b.ReadImageAsync(length, CancellationToken.None)).Png);
+            Assert.Equal(ClipboardKind.TooLarge, (await b.ReadImageAsync(length - 1, CancellationToken.None)).Kind);
+        }
+        a.Write("text");
+        await Task.Delay(100);
+        Assert.Equal("text", (await b.ReadAsync(1000, CancellationToken.None)).Text);
+        Assert.Equal(ClipboardKind.Unsupported, (await b.ReadImageAsync(1000, CancellationToken.None)).Kind);
     }
 
     /// <summary>Device to PC and back, through the server and the real clipboard.</summary>

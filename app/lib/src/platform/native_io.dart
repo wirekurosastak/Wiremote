@@ -76,6 +76,7 @@ class Native {
   bool get canReceiveFiles => _android;
   bool get canStayConnected => _android;
   bool get canDiscover => _android;
+  bool get canCopyPictures => _android;
   bool get canWake => true;
 
   /// Phones allow this only while the app is in front.
@@ -129,6 +130,23 @@ class Native {
 
   Future<void> writeClipboard(String text) =>
       Clipboard.setData(ClipboardData(text: text));
+
+  /// Null when there is no picture. Fails when it is larger than [maxBytes].
+  Future<ClipboardPicture?> readClipboardPicture(int maxBytes) async {
+    if (!_android) return null;
+    final r = await _channel.invokeMapMethod<String, Object?>(
+      'readClipboardPicture',
+      {'maxBytes': maxBytes},
+    );
+    if (r == null) return null;
+    if (r['sensitive'] == true) {
+      return ClipboardPicture(Uint8List(0), sensitive: true);
+    }
+    return ClipboardPicture(r['png']! as Uint8List);
+  }
+
+  Future<void> writeClipboardPicture(Uint8List png) =>
+      _channel.invokeMethod<void>('writeClipboardPicture', {'png': png});
 
   static List<PickedFile> _files(Object? list) => [
     for (final f in (list as List? ?? const []).cast<Map<Object?, Object?>>())

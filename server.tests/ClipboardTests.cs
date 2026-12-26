@@ -1,4 +1,6 @@
+using System.Net;
 using Wiremote.Platform;
+using Wiremote.TestHost;
 
 namespace Wiremote.Tests;
 
@@ -218,6 +220,96 @@ public sealed class ClipboardTests
         }
         c.Send(new { type = "clipboard_get", id = 9 });
         Assert.Equal("unnoticed", (await c.WaitForAsync("clipboard")).GetProperty("text").GetString());
+    }
+
+    private static readonly byte[] Png = new FakePlatform().Art!.Bytes;
+
+    private static async Task<HttpResponseMessage> PutImageAsync(TestServer s, string? token, byte[] data)
+    {
+        using var r = s.Request(HttpMethod.Put, "/api/clipboard/image", token);
+        r.Content = new ByteArrayContent(data);
+        return await s.Http.SendAsync(r);
+    }
+
+    private static async Task<HttpResponseMessage> GetImageAsync(TestServer s, string? token)
+    {
+        using var r = s.Request(HttpMethod.Get, "/api/clipboard/image", token);
+        return await s.Http.SendAsync(r);
+    }
+
+    [Fact]
+    public async Task Pictures_go_both_ways_unchanged_but_never_by_themselves()
+    {
+        await using var s = await TestServer.StartAsync();
+        string token = await s.PairAsync();
+        await using var c = await WatchAsync(s, token);
+        Assert.True(c.Welcome.GetProperty("features").GetProperty("clipboard").GetProperty("imageMaxBytes").GetInt32() > 0);
+        s.Pc.CopyImage(Png);
+        await Task.Delay(400);
+        Assert.DoesNotContain(c.Received, m => m.GetProperty("type").GetString() == "clipboard");
+        c.Send(new { type = "clipboard_get", id = 1, images = true });
+        var m = await c.WaitForAsync("clipboard");
+        Assert.True(m.GetProperty("image").GetBoolean());
+        Assert.Equal(1, m.GetProperty("id").GetInt32());
+        using (var r = await GetImageAsync(s, token))
+        {
+            Assert.Equal("image/png", r.Content.Headers.ContentType!.MediaType);
+            Assert.True(r.Headers.CacheControl!.NoStore);
+            Assert.Equal(Png, await r.Content.ReadAsByteArrayAsync());
+        }
+        s.Pc.Copy("text");
+        using (var r = await GetImageAsync(s, token)) Assert.Equal(HttpStatusCode.BadRequest, r.StatusCode);
+        using (var r = await PutImageAsync(s, token, Png)) Assert.Equal(HttpStatusCode.OK, r.StatusCode);
+        Assert.Equal(Png, s.Pc.Image);
+        // The text from before counts as new again.
+        c.Send(new { type = "clipboard_set", id = 2, text = "text" });
+        await c.WaitForAsync("done");
+        Assert.Equal("text", s.Pc.Content.Text);
+    }
+
+    [Fact]
+    public async Task A_device_that_does_not_know_pictures_gets_a_clear_answer()
+    {
+        await using var s = await TestServer.StartAsync();
+        await using var c = await s.PairAndConnectAsync();
+        s.Pc.CopyImage(Png);
+        c.Send(new { type = "clipboard_get", id = 1 });
+        await c.WaitForErrorAsync("unsupported");
+    }
+
+    [Fact]
+    public async Task Pictures_need_a_connected_device_with_a_token()
+    {
+        await using var s = await TestServer.StartAsync();
+        string token = await s.PairAsync();
+        s.Pc.CopyImage(Png);
+        foreach (string? bad in new[] { null, "wrong" })
+        {
+            using var get = await GetImageAsync(s, bad);
+            using var put = await PutImageAsync(s, bad, Png);
+            Assert.Equal((HttpStatusCode.Unauthorized, HttpStatusCode.Unauthorized), (get.StatusCode, put.StatusCode));
+        }
+        // Paired, but without a connection: that is also the state right after being revoked.
+        using (var put = await PutImageAsync(s, token, Png)) Assert.Equal(HttpStatusCode.Forbidden, put.StatusCode);
+        Assert.DoesNotContain(s.Pc.Calls, c => c.StartsWith("clipboard"));
+    }
+
+    [Fact]
+    public async Task Bad_and_large_pictures_and_passwords_are_refused()
+    {
+        await using var s = await TestServer.StartAsync(t => t.Config.ClipboardImageMaxBytes = Png.Length);
+        string token = await s.PairAsync();
+        await using var c = await s.ConnectAsync(token);
+        using (var r = await PutImageAsync(s, token, [.. Png, 0])) Assert.Equal(HttpStatusCode.RequestEntityTooLarge, r.StatusCode);
+        using (var r = await PutImageAsync(s, token, "<svg onload='alert(1)' xmlns='http://x'/>"u8.ToArray())) Assert.Equal(HttpStatusCode.BadRequest, r.StatusCode);
+        using (var r = await PutImageAsync(s, token, [])) Assert.Equal(HttpStatusCode.BadRequest, r.StatusCode);
+        Assert.DoesNotContain(s.Pc.Calls, c => c.StartsWith("clipboard"));
+        s.Pc.CopyImage([.. Png, 0]);
+        using (var r = await GetImageAsync(s, token)) Assert.Equal(HttpStatusCode.RequestEntityTooLarge, r.StatusCode);
+        s.Pc.Copy(new ClipboardContent(ClipboardKind.Sensitive));
+        using (var r = await GetImageAsync(s, token)) Assert.Equal(HttpStatusCode.Forbidden, r.StatusCode);
+        // Nothing of this blocks the next one.
+        using (var r = await PutImageAsync(s, token, Png)) Assert.Equal(HttpStatusCode.OK, r.StatusCode);
     }
 
     [Fact]

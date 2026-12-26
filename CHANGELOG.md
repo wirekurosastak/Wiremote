@@ -9,6 +9,7 @@ not work with the old server.
 - Pairing with a QR code or link, several devices at once, and `wiremote devices` to list and revoke them.
 - Clipboard for text in both directions, by button or automatically, with a share target, a text-selection action, a
   Quick Settings tile and an optional background connection on Android.
+- Pictures on the clipboard, in both directions, by button.
 - Saved commands, and free-form commands for devices you allow, with live output and cancel.
 - Files in both directions, from the app, the share sheet, the browser and `wiremote send`.
 - All special keys, shortcuts, and real keyboards in the browser.

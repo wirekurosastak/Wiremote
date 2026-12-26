@@ -197,6 +197,7 @@ class PcFeatures {
     this.clipboardProblem,
     this.watchProblem,
     this.clipboardMaxBytes = 1024 * 1024,
+    this.pictureMaxBytes = 0,
     this.commandsProblem,
     this.shellAllowed = false,
     this.maxFileBytes = 0,
@@ -217,6 +218,7 @@ class PcFeatures {
       clipboardProblem: _text(clipboard['problem']),
       watchProblem: _text(clipboard['watchProblem']),
       clipboardMaxBytes: _int(clipboard['maxBytes'], 1024 * 1024),
+      pictureMaxBytes: _int(clipboard['imageMaxBytes']),
       commandsProblem: _text(commands['problem']),
       shellAllowed: _bool(commands['shell']),
       maxFileBytes: _int(files['maxBytes']),
@@ -230,6 +232,9 @@ class PcFeatures {
   final String? clipboardProblem;
   final String? watchProblem;
   final int clipboardMaxBytes;
+
+  /// 0 when the PC cannot take pictures.
+  final int pictureMaxBytes;
   final String? commandsProblem;
   final bool shellAllowed;
   final int maxFileBytes;

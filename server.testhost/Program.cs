@@ -8,7 +8,7 @@ namespace Wiremote.TestHost;
 /// The real server with a fake operating system, for the app's tests. Power and displays are always fake here.
 /// Usage: Wiremote.TestHost --data-dir DIR [--port N] [--lan]
 /// Prints "call ..." for everything the fake system was asked to do. Reads commands from standard input:
-///   copy TEXT(json) | volume N | song TITLE
+///   copy TEXT(json) | copy_image BASE64 | volume N | song TITLE
 /// </summary>
 public static class Program
 {
@@ -44,6 +44,7 @@ public static class Program
                 switch (parts[0])
                 {
                     case "copy": fake.Copy(JsonSerializer.Deserialize<string>(parts[1])!); break;
+                    case "copy_image": fake.CopyImage(Convert.FromBase64String(parts[1])); break;
                     case "volume": fake.ChangeVolumeOnPc(int.Parse(parts[1])); break;
                     case "song": fake.ChangeSong(parts[1]); break;
                 }

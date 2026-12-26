@@ -5,7 +5,7 @@ Usage: tools/test-web.py <server command...>
 The server command gets "--data-dir DIR --port N" appended. With the test host, every click is also checked against
 what the fake system was asked to do. Screenshots end up in TestResults/web/.
 """
-import base64, json, os, re, shutil, socket, subprocess, sys, tempfile, threading, time
+import base64, hashlib, json, os, re, shutil, socket, subprocess, sys, tempfile, threading, time
 
 INNER = "WIREMOTE_WEB_TEST"
 if os.environ.get(INNER) != "1":
@@ -166,6 +166,13 @@ try:
             {"type": "keyDown", "value": "\ue009"}, {"type": "keyDown", "value": "z"}, {"type": "keyUp", "value": "z"}, {"type": "keyUp", "value": "\ue009"}]}])
         called("z down"); called("ctrl up")
         print("ok  a real keyboard types and sends shortcuts")
+        # A headless browser has no clipboard for pictures, so the page gets one that only remembers.
+        browser.js("let kept = []; navigator.clipboard.write = async i => { kept = i; }; navigator.clipboard.read = async () => kept; navigator.clipboard.readText = async () => '';")
+        png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+        server.stdin.write("copy_image " + png + "\n"); server.stdin.flush(); time.sleep(0.3)
+        click("Copy from PC"); until("the picture", lambda: "Picture copied from the PC." in texts())
+        click("Send to PC"); called("clipboard image " + hashlib.sha256(base64.b64decode(png)).hexdigest())
+        print("ok  copies a picture in both directions")
         path = os.path.join(work, "from pc.txt")
         with open(path, "w") as f: f.write("content " * 1000)
         subprocess.run([server_cmd[0], "cli", "send", path, "--data-dir", work], check=True, stdout=subprocess.DEVNULL)

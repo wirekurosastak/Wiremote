@@ -11,7 +11,7 @@ Everything stays on your own network. There is no cloud service, no account and 
 - **Audio**: volume, mute, output device, and a mixer for each app.
 - **Displays**: brightness, monitors on and off, primary monitor, extend or clone.
 - **Touchpad and keyboard**: gestures, all special keys, and shortcuts such as Ctrl+Alt+T.
-- **Clipboard**: text in both directions, by button or automatically.
+- **Clipboard**: text in both directions, by button or automatically. Pictures by button.
 - **Commands**: buttons for commands you define, and a terminal-style card you can allow for a device.
 - **Files**: in both directions, with progress and checksum.
 - **Power**: shut down, restart, sleep and hibernate, now or later. Wake-on-LAN from the app.
@@ -104,6 +104,7 @@ Windows. The phone sees only the names.
   "filesDir": "Downloads/Wiremote",
   "maxFileBytes": 10737418240,
   "clipboardMaxBytes": 1048576,
+  "clipboardImageMaxBytes": 33554432,
   "commandTimeoutSeconds": 600,
   "commandMaxOutputBytes": 1048576,
   "commandMaxConcurrent": 4,
@@ -119,6 +120,8 @@ DNS server. Restart Wiremote after a change.
 - **Clipboard**: Android lets an app read the clipboard only while it is open. So sending happens when you open the app,
   share or select text, or tap the Quick Settings tile "Clipboard to PC". Receiving in the background is possible with
   "Stay connected in the background". Passwords marked by a password manager are never sent.
+- **Pictures** on the clipboard are sent only when you tap a button, so a screenshot never leaves by itself. For very
+  large photos, use Files.
 - **Typing**: the PC types with its own keyboard layout. Characters that are not on it, such as emoji, are skipped and
   the app says so. Send them through the clipboard instead.
 - **GNOME** and some other Wayland desktops limit input and clipboard access. The app says what does not work.

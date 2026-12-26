@@ -221,6 +221,7 @@ class _MemoryDownload extends NewDownload {
 /// A phone with its own clipboard.
 class FakeNative extends Native {
   ClipboardText? clipboard;
+  ClipboardPicture? picture;
   final written = <String>[];
   Incoming? incoming;
   List<PickedFile> picked = [];
@@ -241,6 +242,16 @@ class FakeNative extends Native {
   Future<void> writeClipboard(String text) async {
     written.add(text);
     clipboard = ClipboardText(text);
+  }
+
+  @override
+  bool get canCopyPictures => true;
+  @override
+  Future<ClipboardPicture?> readClipboardPicture(int maxBytes) async => picture;
+  @override
+  Future<void> writeClipboardPicture(Uint8List png) async {
+    clipboard = null;
+    picture = ClipboardPicture(png);
   }
 
   @override
